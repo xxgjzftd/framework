@@ -17,14 +17,14 @@
 
 1.  显式依赖收集
 
-只有在显式调用指定函数如 read() 时才收集依赖。
+只有在显式调用指定函数如 readStore() 时才收集依赖。
 
 例如
 
 ```ts
-const store = create({ num: 1, str: 'xx', obj: { foo: 1, bar: 'yy' } })
+const store = createStore({ num: 1, str: 'xx', obj: { foo: 1, bar: 'yy' } })
 effect(() => {
-  console.log(read(store.num)) // 会触发依赖收集
+  console.log(readStore(store.num)) // 会触发依赖收集
 })
 effect(() => {
   console.log(store.num) // 不会触发依赖收集
@@ -38,7 +38,7 @@ effect(() => {
 function Input(props: { value: Store }) {
   el = document.createElement('input')
   effect(() => {
-    el.value = read(props.value)
+    el.value = readStore(props.value)
   })
 }
 ```
@@ -50,7 +50,7 @@ Input({ value: store.obj.bar })
 ```
 
 此时，我们的 Form 组件访问了 store.obj.bar，
-但是，却不会收集依赖，Input 组件中，调用了 read 方法，因此会收集依赖。
+但是，却不会收集依赖，Input 组件中，调用了 readStore 方法，因此会收集依赖。
 这样，Input 组件自己收集依赖，而不是像 Vue 那样，由父组件收集依赖，然后 diff vnode 。
 
 2. 路径依赖收集
@@ -59,9 +59,9 @@ Input({ value: store.obj.bar })
 
 ```ts
 effect(() => {
-  console.log(read(store.obj.bar))
+  console.log(readStore(store.obj.bar))
 })
-write(store.obj, { bar: 'new value' }) // 会触发 effect 重新执行
+writeStore(store.obj, { bar: 'new value' }) // 会触发 effect 重新执行
 ```
 
 3. 细粒度控制
@@ -70,9 +70,9 @@ write(store.obj, { bar: 'new value' }) // 会触发 effect 重新执行
 
 ```ts
 effect(() => {
-  console.log(read(store.num))
+  console.log(readStore(store.num))
 })
-write(store.str, 'yy') // 不会触发 effect 重新执行
+writeStore(store.str, 'yy') // 不会触发 effect 重新执行
 ```
 
 这样设计能够保证性能。
@@ -84,8 +84,8 @@ write(store.str, 'yy') // 不会触发 effect 重新执行
 例如
 
 ```ts
-const count = create(0)
-const user = create({ name: 'xx', age: 18 })
+const count = createStore(0)
+const user = createStore({ name: 'xx', age: 18 })
 ```
 
 #### 设计方案

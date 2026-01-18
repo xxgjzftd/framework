@@ -2,8 +2,11 @@ export const VALUE = Symbol('VALUE')
 export const KEY = Symbol('KEY')
 export const PARENT = Symbol('PARENT')
 export const CHILDREN = Symbol('CHILDREN')
+export const OBSERVERS = Symbol('OBSERVERS')
+export const STORES = Symbol('STORES')
 
-type IfNever<T, Y = true, N = false> = [T] extends [never] ? Y : N
+export type NoInfer<T extends any> = [T][T extends any ? 0 : never]
+export type IfNever<T, Y = true, N = false> = [T] extends [never] ? Y : N
 
 type Children<T> = T extends object
   ? { [K in keyof T]-?: StoreNodeProxy<T[K], K, T> }
@@ -21,9 +24,14 @@ type StoreNodeRaw<
    * 当前节点的值。
    *
    * 当前节点为非根节点时，这个值实际上缓存了 `node[PARENT][VALUE][node[KEY]]`，避免在读写过程中向上层递归查找。
-   * 这种情况下，我们在 `write` 时，会同时写入 `node[PARENT][VALUE][node[KEY]]` 和 `node[VALUE]`。
+   * 这种情况下，我们在 `writeStore` 时，会同时写入 `node[PARENT][VALUE][node[KEY]]` 和 `node[VALUE]`。
    */
   [VALUE]: V
+
+  /**
+   * 当前节点的观察者。
+   */
+  [OBSERVERS]?: Set<Observer<unknown>>
 } & (V extends object
   ? {
       /**
@@ -51,7 +59,7 @@ type StoreNodeRaw<
        *
        * 用于读写当前节点的值。
        * 当前节点为根节点时，`[PARENT]` 不存在。
-       * 在依赖收集过程中，当通过 `read(store)` 读取当前节点的值时，不仅会收集当前节点，还会递归收集当前节点的父节点。
+       * 在依赖收集过程中，当通过 `readStore(store)` 读取当前节点的值时，不仅会收集当前节点，还会递归收集当前节点的父节点。
        */
       [PARENT]: StoreNodeProxy<PV>
     }
@@ -78,7 +86,7 @@ const handler: ProxyHandler<Record<PropertyKey, unknown>> = {
     const children = target[CHILDREN] as Record<PropertyKey, unknown>
     return (
       children[key] ||
-      (children[key] = create(
+      (children[key] = createStore(
         (target[VALUE] as Record<PropertyKey, unknown>)[key],
         key,
         receiver,
@@ -87,13 +95,13 @@ const handler: ProxyHandler<Record<PropertyKey, unknown>> = {
   },
 }
 
-function create<V>(value: V): StoreNodeProxy<V>
-function create<
+export function createStore<V>(value: V): StoreNodeProxy<V>
+export function createStore<
   V,
   K extends PropertyKey,
   PV extends Record<K, V> = Record<K, V>,
 >(value: V, key: K, parent: StoreNodeProxy<PV>): StoreNodeProxy<V, K, PV>
-function create<
+export function createStore<
   V,
   K extends PropertyKey = never,
   PV extends Record<K, V> = Record<K, V>,
@@ -106,11 +114,12 @@ function create<
   return new Proxy(node, handler) as StoreNodeProxy<V, K, PV>
 }
 
-function read<V>(node: StoreNodeProxy<V>): V {
+export function readStore<V>(node: StoreNodeProxy<V>): V {
+  track(node)
   return node[VALUE]
 }
 
-function write<V>(
+export function writeStore<V>(
   node: StoreNodeProxy<V> | StoreNodeProxy<V, PropertyKey>,
   value: V | ((value: V) => V),
 ): void {
@@ -121,7 +130,73 @@ function write<V>(
   if (PARENT in node) {
     node[PARENT][VALUE][node[KEY]] = value
   }
+  trigger(node)
 }
 
-export { create, read, write }
-export type { StoreNodeProxy }
+interface Observer<V> {
+  value: V
+  [STORES]?: Set<StoreNodeProxy<unknown>>
+  fn: (prev: V) => V
+}
+
+type ObserverFunction<P, N extends P = P> = (prev: P) => N
+
+export let ActiveObserver: Observer<unknown> | null = null
+
+export function createObserver<V>(
+  fn: ObserverFunction<undefined | NoInfer<V>, V>,
+): Observer<V>
+export function createObserver<V>(
+  fn: ObserverFunction<NoInfer<V>, V>,
+  init: V,
+): Observer<V>
+export function createObserver<V>(
+  fn: ObserverFunction<undefined | NoInfer<V>, V>,
+  init?: V,
+): Observer<V> {
+  const observer = { fn, value: init } as Observer<unknown>
+  runObserver(observer)
+  return observer as Observer<V>
+}
+
+export function track(
+  node: StoreNodeProxy<unknown> | StoreNodeProxy<unknown, PropertyKey>,
+): void {
+  if (ActiveObserver) {
+    const observers = node[OBSERVERS] ?? (node[OBSERVERS] = new Set())
+    observers.add(ActiveObserver)
+
+    const stores =
+      ActiveObserver[STORES] ?? (ActiveObserver[STORES] = new Set())
+    stores.add(node)
+
+    if (PARENT in node) {
+      track(node[PARENT])
+    }
+  }
+}
+
+export function trigger(node: StoreNodeProxy<unknown>): void {
+  if (node[OBSERVERS]) {
+    for (const observer of node[OBSERVERS]) {
+      runObserver(observer)
+    }
+  }
+}
+
+export function cleanObserver(observer: Observer<unknown>): void {
+  if (observer[STORES]) {
+    for (const store of observer[STORES]!) {
+      store[OBSERVERS]?.delete(observer)
+    }
+    observer[STORES] = undefined
+  }
+}
+
+export function runObserver(observer: Observer<unknown>): void {
+  cleanObserver(observer)
+  const prevActiveObserver = ActiveObserver
+  ActiveObserver = observer
+  observer.value = observer.fn(observer.value)
+  ActiveObserver = prevActiveObserver
+}
