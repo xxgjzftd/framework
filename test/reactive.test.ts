@@ -1,6 +1,19 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
-import { CHILDREN, createStore, readStore, writeStore } from '../src/reactive'
+import {
+  ActiveObserver,
+  CHILDREN,
+  OBSERVERS,
+  STORES,
+  cleanObserver,
+  createObserver,
+  createStore,
+  readStore,
+  runObserver,
+  track,
+  trigger,
+  writeStore,
+} from '../src/reactive'
 
 describe('createStore', () => {
   test('创建基础类型 store', () => {
@@ -137,5 +150,285 @@ describe('边界情况', () => {
     writeStore(store.fn, (v) => newFn)
     expect(readStore(store.fn)).toBe(newFn)
     expect(readStore(store.fn)()).toBe('new')
+  })
+})
+
+describe('createObserver', () => {
+  test('创建带初始值的 observer', () => {
+    const observer = createObserver((prev) => prev + 1, 0)
+    expect(observer.value).toBe(1)
+  })
+
+  test('创建不带初始值的 observer', () => {
+    const observer = createObserver(() => 'hello')
+    expect(observer.value).toBe('hello')
+  })
+
+  test('observer 函数接收前一个值', () => {
+    const fn = vi.fn((prev: number | undefined) => (prev ?? 0) + 10)
+    const observer = createObserver(fn, 5)
+    expect(fn).toHaveBeenCalledWith(5)
+    expect(observer.value).toBe(15)
+  })
+
+  test('observer 创建时立即执行', () => {
+    const fn = vi.fn(() => 'executed')
+    createObserver(fn)
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('track', () => {
+  test('无 ActiveObserver 时 track 不做任何操作', () => {
+    const store = createStore(1)
+    track(store)
+    expect(store[OBSERVERS]).toBeUndefined()
+  })
+
+  test('track 将 observer 添加到 store 的 OBSERVERS 集合', () => {
+    const store = createStore(1)
+    const observer = createObserver(() => {
+      readStore(store)
+      return 1
+    })
+    expect(store[OBSERVERS]).toBeDefined()
+    expect(store[OBSERVERS]!.has(observer)).toBe(true)
+  })
+
+  test('track 将 store 添加到 observer 的 STORES 集合', () => {
+    const store = createStore(1)
+    const observer = createObserver(() => {
+      readStore(store)
+      return 1
+    })
+    expect(observer[STORES]).toBeDefined()
+    expect(observer[STORES]!.has(store)).toBe(true)
+  })
+
+  test('track 递归追踪父节点', () => {
+    const store = createStore({ a: { b: 1 } })
+    const observer = createObserver(() => {
+      readStore(store.a.b)
+      return 1
+    })
+    expect(store[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store.a[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store.a.b[OBSERVERS]!.has(observer)).toBe(true)
+  })
+})
+
+describe('trigger', () => {
+  test('trigger 执行所有观察该 store 的 observer', () => {
+    const store = createStore(1)
+    let runCount = 0
+    createObserver(() => {
+      readStore(store)
+      runCount++
+      return runCount
+    })
+    expect(runCount).toBe(1)
+    trigger(store)
+    expect(runCount).toBe(2)
+  })
+
+  test('store 无 observer 时 trigger 不做任何操作', () => {
+    const store = createStore(1)
+    expect(() => trigger(store)).not.toThrow()
+  })
+
+  test('多个 observer 可以观察同一个 store', () => {
+    const store = createStore(1)
+    let count1 = 0
+    let count2 = 0
+    createObserver(() => {
+      readStore(store)
+      count1++
+      return count1
+    })
+    createObserver(() => {
+      readStore(store)
+      count2++
+      return count2
+    })
+    expect(count1).toBe(1)
+    expect(count2).toBe(1)
+    trigger(store)
+    expect(count1).toBe(2)
+    expect(count2).toBe(2)
+  })
+})
+
+describe('cleanObserver', () => {
+  test('clean 从所有追踪的 store 中移除 observer', () => {
+    const store = createStore(1)
+    const observer = createObserver(() => {
+      readStore(store)
+      return 1
+    })
+    expect(store[OBSERVERS]!.has(observer)).toBe(true)
+    cleanObserver(observer)
+    expect(store[OBSERVERS]!.has(observer)).toBe(false)
+  })
+
+  test('clean 清空 observer 的 STORES 集合', () => {
+    const store = createStore(1)
+    const observer = createObserver(() => {
+      readStore(store)
+      return 1
+    })
+    expect(observer[STORES]).toBeDefined()
+    cleanObserver(observer)
+    expect(observer[STORES]).toBeUndefined()
+  })
+
+  test('clean 处理没有 stores 的 observer', () => {
+    const observer = createObserver(() => 1)
+    expect(() => cleanObserver(observer)).not.toThrow()
+  })
+})
+
+describe('runObserver', () => {
+  test('run 在执行前清理 observer', () => {
+    const store1 = createStore(1)
+    const store2 = createStore(2)
+    let useStore1 = true
+    const observer = createObserver(() => {
+      if (useStore1) {
+        readStore(store1)
+      } else {
+        readStore(store2)
+      }
+      return 1
+    })
+    expect(store1[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store2[OBSERVERS]).toBeUndefined()
+    useStore1 = false
+    runObserver(observer)
+    expect(store1[OBSERVERS]!.has(observer)).toBe(false)
+    expect(store2[OBSERVERS]!.has(observer)).toBe(true)
+  })
+
+  test('run 正确设置和恢复 ActiveObserver', () => {
+    expect(ActiveObserver).toBe(null)
+    let capturedObserver: unknown = null
+    const observer = createObserver(() => {
+      capturedObserver = ActiveObserver
+      return 1
+    })
+    expect(capturedObserver).toBe(observer)
+    expect(ActiveObserver).toBe(null)
+  })
+
+  test('run 用函数返回值更新 observer.value', () => {
+    const observer = createObserver(
+      (prev: number | undefined) => (prev ?? 0) + 1,
+    )
+    expect(observer.value).toBe(1)
+    runObserver(observer)
+    expect(observer.value).toBe(2)
+    runObserver(observer)
+    expect(observer.value).toBe(3)
+  })
+
+  test('嵌套 observer 执行时正确恢复 ActiveObserver', () => {
+    const outerStore = createStore('outer')
+    const innerStore = createStore('inner')
+    let outerObserverRef: unknown = null
+    let innerObserverRef: unknown = null
+
+    const outerObserver = createObserver(() => {
+      outerObserverRef = ActiveObserver
+      readStore(outerStore)
+      createObserver(() => {
+        innerObserverRef = ActiveObserver
+        readStore(innerStore)
+        return 'inner'
+      })
+      return 'outer'
+    })
+
+    expect(outerObserverRef).toBe(outerObserver)
+    expect(innerObserverRef).not.toBe(outerObserver)
+    expect(ActiveObserver).toBe(null)
+  })
+})
+
+describe('Observer 与 Store 集成测试', () => {
+  test('writeStore 触发 observer 重新执行', () => {
+    const store = createStore(1)
+    let value = 0
+    createObserver(() => {
+      value = readStore(store)
+      return value
+    })
+    expect(value).toBe(1)
+    writeStore(store, 10)
+    expect(value).toBe(10)
+  })
+
+  test('observer 追踪函数内读取的所有 store', () => {
+    const store1 = createStore(1)
+    const store2 = createStore(2)
+    let sum = 0
+    const observer = createObserver(() => {
+      sum = readStore(store1) + readStore(store2)
+      return sum
+    })
+    expect(sum).toBe(3)
+    expect(observer[STORES]!.size).toBe(2)
+    writeStore(store1, 10)
+    expect(sum).toBe(12)
+    writeStore(store2, 20)
+    expect(sum).toBe(30)
+  })
+
+  test('observer 重新执行后停止追踪旧 store（依赖清理）', () => {
+    const store1 = createStore(1)
+    const store2 = createStore(2)
+    let useStore1 = true
+    let runCount = 0
+    createObserver(() => {
+      runCount++
+      if (useStore1) {
+        readStore(store1)
+      } else {
+        readStore(store2)
+      }
+      return runCount
+    })
+    expect(runCount).toBe(1)
+    writeStore(store1, 10)
+    expect(runCount).toBe(2)
+    useStore1 = false
+    writeStore(store1, 20)
+    expect(runCount).toBe(3)
+    writeStore(store1, 30)
+    expect(runCount).toBe(3)
+    writeStore(store2, 100)
+    expect(runCount).toBe(4)
+  })
+
+  test('访问嵌套属性时追踪父节点', () => {
+    const store = createStore({ a: { b: 1 } })
+    let value = 0
+    createObserver(() => {
+      value = readStore(store.a.b)
+      return value
+    })
+    expect(value).toBe(1)
+    writeStore(store.a.b, 10)
+    expect(value).toBe(10)
+  })
+
+  test('更新父节点触发子节点 observer', () => {
+    const store = createStore({ a: 1 })
+    let value = 0
+    createObserver(() => {
+      value = readStore(store.a)
+      return value
+    })
+    expect(value).toBe(1)
+    writeStore(store, { a: 100 })
+    expect(value).toBe(100)
   })
 })
