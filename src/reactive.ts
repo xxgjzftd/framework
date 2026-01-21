@@ -8,6 +8,7 @@ export const PARENT = Symbol('PARENT')
 export const OBSERVERS = Symbol('OBSERVERS')
 export const SOURCES = Symbol('SOURCES')
 export const UPDATE = Symbol('UPDATE')
+export const SELF = Symbol('SELF')
 
 type Getter<V> = () => V
 type Setter<V> = (value: V | ((value: V) => V)) => void
@@ -20,9 +21,9 @@ interface Observable {
 /**
  * 响应式数据节点原始数据
  */
-interface StoreNodeRaw<V> extends Observable {
+interface StoreNodeRaw<V> extends Observable, Function {
   /**
-   * 当前节点的根节点。
+   * 当前节点的根节点
    *
    * 和 `[PATH]` 属性配合使用，用于读写当前节点的值。
    * 所有子节点引用同一个 `[ROOT]` ，同时 `[ROOT]` 属性不可变，
@@ -33,7 +34,7 @@ interface StoreNodeRaw<V> extends Observable {
   readonly [ROOT]: { value: unknown }
 
   /**
-   * 当前节点在根节点上的路径。
+   * 当前节点在根节点上的路径
    *
    * 和 `[ROOT]` 属性配合使用，用于读写当前节点的值。
    * 根节点的 `[PATH]` 属性为空数组。
@@ -41,14 +42,19 @@ interface StoreNodeRaw<V> extends Observable {
   readonly [PATH]: readonly PropertyKey[]
 
   /**
-   * 当前节点的父节点。
+   * 当前原始数据对应的代理数据
+   */
+  readonly [SELF]: StoreNode<V>
+
+  /**
+   * 当前节点的父节点
    *
    * `track(node)` 会递归触发 `track(node[PARENT])` 。
    */
   readonly [PARENT]?: StoreNode<unknown>
 
   /**
-   * 当前节点的子节点。
+   * 当前节点的子节点
    *
    * 缓存已经创建的子节点。
    */
@@ -65,7 +71,7 @@ interface StoreNodeRaw<V> extends Observable {
  */
 type StoreNode<V> = StoreNodeRaw<V> & {
   /**
-   * 当前节点的值。
+   * 当前节点的值
    *
    * 根据 `[PATH]` 属性，从 `[ROOT]` 属性中动态获取。
    */
@@ -99,12 +105,13 @@ const handler: ProxyHandler<StoreNodeRaw<unknown>> = {
       (children[key] = createStoreInternal(root, [...path, key], receiver))
     )
   },
-  apply(target, thisArg, args) {
+  apply(target, _thisArg, args) {
+    const self = target[SELF]
     if (args.length === 0) {
-      track(thisArg)
-      return thisArg[VALUE]
+      track(self)
+      return self[VALUE]
     } else {
-      const prevValue = thisArg[VALUE]
+      const prevValue = self[VALUE]
 
       let value = args[0]
       if (typeof value === 'function') {
@@ -120,7 +127,7 @@ const handler: ProxyHandler<StoreNodeRaw<unknown>> = {
         set(root.value, path, value)
       }
 
-      trigger(thisArg)
+      trigger(self)
     }
   },
 }
@@ -130,8 +137,17 @@ function createStoreInternal(
   path: PropertyKey[],
   parent?: StoreNode<unknown>,
 ): StoreNode<unknown> {
-  const node = { [ROOT]: root, [PATH]: path, [PARENT]: parent }
-  return new Proxy(node, handler) as unknown as StoreNode<unknown>
+  // Proxy 的 apply trap 只对函数目标有效，所以需要用函数作为目标
+  const node = Object.assign(() => {}, {
+    [ROOT]: root,
+    [PATH]: path,
+    [SELF]: null!,
+    [PARENT]: parent,
+  }) as StoreNodeRaw<unknown>
+  const proxy = new Proxy(node, handler) as unknown as StoreNode<unknown>
+  // 初始化 `[SELF]` 属性，因为 `[SELF]` 属性是只读的，所以需要断言来临时绕过只读检查
+  ;(node as { [SELF]: StoreNode<unknown> })[SELF] = proxy
+  return proxy
 }
 
 export function createStore<R>(source: R): StoreNode<R> {
@@ -173,8 +189,9 @@ export function track(source: Observable): void {
       ActiveObserver[SOURCES] ?? (ActiveObserver[SOURCES] = new Set())
     sources.add(source)
 
-    if (PARENT in source) {
-      track((source as StoreNode<unknown>)[PARENT]!)
+    const parent = (source as StoreNode<unknown>)[PARENT]
+    if (parent) {
+      track(parent)
     }
   }
 }

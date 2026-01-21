@@ -5,87 +5,102 @@ import {
   CHILDREN,
   OBSERVERS,
   SOURCES,
+  VALUE,
   cleanObserver,
+  createComputed,
   createObserver,
   createStore,
-  readStore,
   runObserver,
   track,
   trigger,
-  writeStore,
 } from '../src/reactive'
 
 describe('createStore', () => {
   test('创建基础类型 store', () => {
     const store = createStore(1)
-    expect(readStore(store)).toBe(1)
+    expect(store()).toBe(1)
   })
 
   test('创建字符串类型 store', () => {
     const store = createStore('hello')
-    expect(readStore(store)).toBe('hello')
+    expect(store()).toBe('hello')
   })
 
   test('创建对象类型 store', () => {
     const data = { a: 1, b: 2 }
     const store = createStore(data)
-    expect(readStore(store)).toBe(data)
+    expect(store()).toBe(data)
   })
 
   test('创建嵌套对象 store', () => {
     const data = { obj: { foo: 1, bar: 'test' } }
     const store = createStore(data)
-    expect(readStore(store)).toBe(data)
+    expect(store()).toBe(data)
   })
 })
 
-describe('readStore', () => {
+describe('store getter', () => {
   test('读取基础类型值', () => {
     const store = createStore(42)
-    expect(readStore(store)).toBe(42)
+    expect(store()).toBe(42)
   })
 
   test('读取对象值', () => {
     const obj = { name: 'test', count: 10 }
     const store = createStore(obj)
-    expect(readStore(store)).toBe(obj)
+    expect(store()).toBe(obj)
   })
 
   test('读取嵌套属性值', () => {
     const data = { a: { b: { c: 'deep' } } }
     const store = createStore(data)
-    expect(readStore(store.a)).toBe(data.a)
-    expect(readStore(store.a.b)).toBe(data.a.b)
-    expect(readStore(store.a.b.c)).toBe(data.a.b.c)
+    expect(store.a()).toBe(data.a)
+    expect(store.a.b()).toBe(data.a.b)
+    expect(store.a.b.c()).toBe(data.a.b.c)
   })
 })
 
-describe('writeStore', () => {
+describe('store setter', () => {
   test('写入基础类型值', () => {
     const store = createStore(1)
-    writeStore(store, 2)
-    expect(readStore(store)).toBe(2)
+    store(2)
+    expect(store()).toBe(2)
   })
 
   test('使用函数更新值', () => {
     const store = createStore(10)
-    writeStore(store, (v) => v + 5)
-    expect(readStore(store)).toBe(15)
+    store((v) => v + 5)
+    expect(store()).toBe(15)
   })
 
   test('写入嵌套属性', () => {
     const data = { a: 1, b: 2 }
     const store = createStore(data)
-    writeStore(store.a, 100)
-    expect(readStore(store.a)).toBe(100)
-    expect(readStore(store.b)).toBe(2)
+    store.a(100)
+    expect(store.a()).toBe(100)
+    expect(store.b()).toBe(2)
   })
 
   test('子节点写入同步到父节点', () => {
     const data = { a: 1, b: 2 }
     const store = createStore(data)
-    writeStore(store.a, 999)
-    expect(readStore(store).a).toBe(999)
+    store.a(999)
+    expect(store().a).toBe(999)
+  })
+
+  test('相同值不触发更新', () => {
+    const store = createStore(1)
+    let runCount = 0
+    createObserver(() => {
+      store()
+      runCount++
+      return runCount
+    })
+    expect(runCount).toBe(1)
+    store(1)
+    expect(runCount).toBe(1)
+    store(2)
+    expect(runCount).toBe(2)
   })
 })
 
@@ -94,7 +109,7 @@ describe('proxy 行为', () => {
     const data = { x: 10, y: 20 }
     const store = createStore(data)
     expect(store[CHILDREN]).toBeUndefined()
-    expect(readStore(store.x)).toBe(10)
+    expect(store.x()).toBe(10)
     expect(store[CHILDREN]).toBeDefined()
     expect(store[CHILDREN]!.x).toBe(store.x)
     expect(store[CHILDREN]!.y).toBeUndefined()
@@ -111,64 +126,64 @@ describe('proxy 行为', () => {
   test('深层链式访问', () => {
     const data = { level1: { level2: { level3: { value: 'found' } } } }
     const store = createStore(data)
-    expect(readStore(store.level1.level2.level3.value)).toBe('found')
+    expect(store.level1.level2.level3.value()).toBe('found')
   })
 })
 
 describe('边界情况', () => {
   test('null 值', () => {
     const store = createStore(null)
-    expect(readStore(store)).toBe(null)
+    expect(store()).toBe(null)
   })
 
   test('undefined 值', () => {
     const store = createStore(undefined)
-    expect(readStore(store)).toBe(undefined)
+    expect(store()).toBe(undefined)
   })
 
   test('数组支持', () => {
     const data = [1, 2, 3]
     const store = createStore(data)
-    expect(readStore(store)).toBe(data)
-    expect(readStore(store[0])).toBe(data[0])
+    expect(store()).toBe(data)
+    expect(store[0]()).toBe(data[0])
   })
 
   test('覆盖整个对象', () => {
     const data = { old: 'value' }
     const store = createStore(data)
     const newData = { old: 'new' }
-    writeStore(store, newData)
-    expect(readStore(store)).toBe(newData)
+    store(newData)
+    expect(store()).toBe(newData)
   })
 
   test('函数属性', () => {
     const data = { fn: () => 'test' }
     const store = createStore(data)
-    expect(readStore(store.fn)).toBe(data.fn)
-    expect(readStore(store.fn)()).toBe('test')
+    expect(store.fn()).toBe(data.fn)
+    expect(store.fn()()).toBe('test')
     const newFn = () => 'new'
-    writeStore(store.fn, (v) => newFn)
-    expect(readStore(store.fn)).toBe(newFn)
-    expect(readStore(store.fn)()).toBe('new')
+    store.fn(() => newFn)
+    expect(store.fn()).toBe(newFn)
+    expect(store.fn()()).toBe('new')
   })
 })
 
 describe('createObserver', () => {
   test('创建带初始值的 observer', () => {
     const observer = createObserver((prev) => prev + 1, 0)
-    expect(observer.[VALUE]).toBe(1)
+    expect(observer[VALUE]).toBe(1)
   })
 
   test('创建不带初始值的 observer', () => {
     const observer = createObserver(() => 'hello')
-    expect(observer.[VALUE]).toBe('hello')
+    expect(observer[VALUE]).toBe('hello')
   })
 
   test('observer 函数接收前一个值', () => {
     const fn = vi.fn((prev: number | undefined) => (prev ?? 0) + 10)
     const observer = createObserver(fn, 5)
     expect(fn).toHaveBeenCalledWith(5)
-    expect(observer.[VALUE]).toBe(15)
+    expect(observer[VALUE]).toBe(15)
   })
 
   test('observer 创建时立即执行', () => {
@@ -188,17 +203,17 @@ describe('track', () => {
   test('track 将 observer 添加到 store 的 OBSERVERS 集合', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
-      readStore(store)
+      store()
       return 1
     })
     expect(store[OBSERVERS]).toBeDefined()
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
   })
 
-  test('track 将 store 添加到 observer 的 STORES 集合', () => {
+  test('track 将 store 添加到 observer 的 SOURCES 集合', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
-      readStore(store)
+      store()
       return 1
     })
     expect(observer[SOURCES]).toBeDefined()
@@ -208,7 +223,7 @@ describe('track', () => {
   test('track 递归追踪父节点', () => {
     const store = createStore({ a: { b: 1 } })
     const observer = createObserver(() => {
-      readStore(store.a.b)
+      store.a.b()
       return 1
     })
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
@@ -222,7 +237,7 @@ describe('trigger', () => {
     const store = createStore(1)
     let runCount = 0
     createObserver(() => {
-      readStore(store)
+      store()
       runCount++
       return runCount
     })
@@ -241,12 +256,12 @@ describe('trigger', () => {
     let count1 = 0
     let count2 = 0
     createObserver(() => {
-      readStore(store)
+      store()
       count1++
       return count1
     })
     createObserver(() => {
-      readStore(store)
+      store()
       count2++
       return count2
     })
@@ -262,7 +277,7 @@ describe('cleanObserver', () => {
   test('clean 从所有追踪的 store 中移除 observer', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
-      readStore(store)
+      store()
       return 1
     })
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
@@ -270,10 +285,10 @@ describe('cleanObserver', () => {
     expect(store[OBSERVERS]!.has(observer)).toBe(false)
   })
 
-  test('clean 清空 observer 的 STORES 集合', () => {
+  test('clean 清空 observer 的 SOURCES 集合', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
-      readStore(store)
+      store()
       return 1
     })
     expect(observer[SOURCES]).toBeDefined()
@@ -281,7 +296,7 @@ describe('cleanObserver', () => {
     expect(observer[SOURCES]).toBeUndefined()
   })
 
-  test('clean 处理没有 stores 的 observer', () => {
+  test('clean 处理没有 sources 的 observer', () => {
     const observer = createObserver(() => 1)
     expect(() => cleanObserver(observer)).not.toThrow()
   })
@@ -294,9 +309,9 @@ describe('runObserver', () => {
     let useStore1 = true
     const observer = createObserver(() => {
       if (useStore1) {
-        readStore(store1)
+        store1()
       } else {
-        readStore(store2)
+        store2()
       }
       return 1
     })
@@ -319,15 +334,15 @@ describe('runObserver', () => {
     expect(ActiveObserver).toBe(null)
   })
 
-  test('run 用函数返回值更新 observer.value', () => {
+  test('run 用函数返回值更新 observer[VALUE]', () => {
     const observer = createObserver(
       (prev: number | undefined) => (prev ?? 0) + 1,
     )
-    expect(observer.[VALUE]).toBe(1)
+    expect(observer[VALUE]).toBe(1)
     runObserver(observer)
-    expect(observer.[VALUE]).toBe(2)
+    expect(observer[VALUE]).toBe(2)
     runObserver(observer)
-    expect(observer.[VALUE]).toBe(3)
+    expect(observer[VALUE]).toBe(3)
   })
 
   test('嵌套 observer 执行时正确恢复 ActiveObserver', () => {
@@ -338,10 +353,10 @@ describe('runObserver', () => {
 
     const outerObserver = createObserver(() => {
       outerObserverRef = ActiveObserver
-      readStore(outerStore)
+      outerStore()
       createObserver(() => {
         innerObserverRef = ActiveObserver
-        readStore(innerStore)
+        innerStore()
         return 'inner'
       })
       return 'outer'
@@ -354,15 +369,15 @@ describe('runObserver', () => {
 })
 
 describe('Observer 与 Store 集成测试', () => {
-  test('writeStore 触发 observer 重新执行', () => {
+  test('store setter 触发 observer 重新执行', () => {
     const store = createStore(1)
     let value = 0
     createObserver(() => {
-      value = readStore(store)
+      value = store()
       return value
     })
     expect(value).toBe(1)
-    writeStore(store, 10)
+    store(10)
     expect(value).toBe(10)
   })
 
@@ -371,14 +386,14 @@ describe('Observer 与 Store 集成测试', () => {
     const store2 = createStore(2)
     let sum = 0
     const observer = createObserver(() => {
-      sum = readStore(store1) + readStore(store2)
+      sum = store1() + store2()
       return sum
     })
     expect(sum).toBe(3)
     expect(observer[SOURCES]!.size).toBe(2)
-    writeStore(store1, 10)
+    store1(10)
     expect(sum).toBe(12)
-    writeStore(store2, 20)
+    store2(20)
     expect(sum).toBe(30)
   })
 
@@ -390,21 +405,21 @@ describe('Observer 与 Store 集成测试', () => {
     createObserver(() => {
       runCount++
       if (useStore1) {
-        readStore(store1)
+        store1()
       } else {
-        readStore(store2)
+        store2()
       }
       return runCount
     })
     expect(runCount).toBe(1)
-    writeStore(store1, 10)
+    store1(10)
     expect(runCount).toBe(2)
     useStore1 = false
-    writeStore(store1, 20)
+    store1(20)
     expect(runCount).toBe(3)
-    writeStore(store1, 30)
+    store1(30)
     expect(runCount).toBe(3)
-    writeStore(store2, 100)
+    store2(100)
     expect(runCount).toBe(4)
   })
 
@@ -412,11 +427,11 @@ describe('Observer 与 Store 集成测试', () => {
     const store = createStore({ a: { b: 1 } })
     let value = 0
     createObserver(() => {
-      value = readStore(store.a.b)
+      value = store.a.b()
       return value
     })
     expect(value).toBe(1)
-    writeStore(store.a.b, 10)
+    store.a.b(10)
     expect(value).toBe(10)
   })
 
@@ -424,11 +439,117 @@ describe('Observer 与 Store 集成测试', () => {
     const store = createStore({ a: 1 })
     let value = 0
     createObserver(() => {
-      value = readStore(store.a)
+      value = store.a()
       return value
     })
     expect(value).toBe(1)
-    writeStore(store, { a: 100 })
+    store({ a: 100 })
     expect(value).toBe(100)
+  })
+})
+
+describe('createComputed', () => {
+  test('创建基础 computed', () => {
+    const store = createStore(1)
+    const doubled = createComputed(() => store() * 2)
+    expect(doubled()).toBe(2)
+  })
+
+  test('computed 懒计算 - 首次调用才执行', () => {
+    const store = createStore(1)
+    let computeCount = 0
+    const doubled = createComputed(() => {
+      computeCount++
+      return store() * 2
+    })
+    expect(computeCount).toBe(0)
+    doubled()
+    expect(computeCount).toBe(1)
+  })
+
+  test('computed 缓存值 - 依赖未变时不重新计算', () => {
+    const store = createStore(1)
+    let computeCount = 0
+    const doubled = createComputed(() => {
+      computeCount++
+      return store() * 2
+    })
+    doubled()
+    expect(computeCount).toBe(1)
+    doubled()
+    expect(computeCount).toBe(1)
+  })
+
+  test('computed 依赖变化时重新计算', () => {
+    const store = createStore(1)
+    const doubled = createComputed(() => store() * 2)
+    expect(doubled()).toBe(2)
+    store(5)
+    expect(doubled()).toBe(10)
+  })
+
+  test('computed 可被 observer 追踪', () => {
+    const store = createStore(1)
+    const doubled = createComputed(() => store() * 2)
+    let value = 0
+    createObserver(() => {
+      value = doubled()
+      return value
+    })
+    expect(value).toBe(2)
+    store(5)
+    expect(value).toBe(10)
+  })
+
+  test('computed 链式依赖', () => {
+    const store = createStore(1)
+    const doubled = createComputed(() => store() * 2)
+    const quadrupled = createComputed(() => doubled() * 2)
+    expect(quadrupled()).toBe(4)
+    store(3)
+    expect(quadrupled()).toBe(12)
+  })
+
+  test('computed 多依赖', () => {
+    const a = createStore(1)
+    const b = createStore(2)
+    const sum = createComputed(() => a() + b())
+    expect(sum()).toBe(3)
+    a(10)
+    expect(sum()).toBe(12)
+    b(20)
+    expect(sum()).toBe(30)
+  })
+
+  test('computed 带初始值', () => {
+    const store = createStore(1)
+    const doubled = createComputed((prev) => {
+      return store() * 2 + (prev ?? 0)
+    }, 100)
+    expect(doubled()).toBe(102)
+  })
+
+  test('computed 值未变时不触发下游 observer', () => {
+    const store = createStore(1)
+    const isPositive = createComputed(() => store() > 0)
+    let runCount = 0
+    createObserver(() => {
+      isPositive()
+      runCount++
+      return runCount
+    })
+    expect(runCount).toBe(1)
+    store(2)
+    expect(runCount).toBe(1)
+    store(-1)
+    expect(runCount).toBe(2)
+  })
+
+  test('computed 嵌套属性依赖', () => {
+    const store = createStore({ user: { name: 'test', age: 20 } })
+    const info = createComputed(() => `${store.user.name()} is ${store.user.age()}`)
+    expect(info()).toBe('test is 20')
+    store.user.age(30)
+    expect(info()).toBe('test is 30')
   })
 })
