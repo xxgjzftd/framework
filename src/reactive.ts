@@ -14,6 +14,9 @@ type Getter<V> = () => V
 type Setter<V> = (value: V | ((value: V) => V)) => void
 type Children<V> = V extends object ? { [K in keyof V]-?: StoreNode<V[K]> } : {}
 
+/**
+ * 可观察的信号
+ */
 interface Signal {
   [OBSERVERS]?: Set<Observer<any>>
 }
