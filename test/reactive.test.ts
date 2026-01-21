@@ -4,7 +4,7 @@ import {
   ActiveObserver,
   CHILDREN,
   OBSERVERS,
-  SOURCES,
+  SIGNALS,
   VALUE,
   cleanObserver,
   createComputed,
@@ -210,14 +210,14 @@ describe('track', () => {
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
   })
 
-  test('track 将 store 添加到 observer 的 SOURCES 集合', () => {
+  test('track 将 store 添加到 observer 的 SIGNALS 集合', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
       return 1
     })
-    expect(observer[SOURCES]).toBeDefined()
-    expect(observer[SOURCES]!.has(store)).toBe(true)
+    expect(observer[SIGNALS]).toBeDefined()
+    expect(observer[SIGNALS]!.has(store)).toBe(true)
   })
 
   test('track 递归追踪父节点', () => {
@@ -285,15 +285,15 @@ describe('cleanObserver', () => {
     expect(store[OBSERVERS]!.has(observer)).toBe(false)
   })
 
-  test('clean 清空 observer 的 SOURCES 集合', () => {
+  test('clean 清空 observer 的 SIGNALS 集合', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
       return 1
     })
-    expect(observer[SOURCES]).toBeDefined()
+    expect(observer[SIGNALS]).toBeDefined()
     cleanObserver(observer)
-    expect(observer[SOURCES]).toBeUndefined()
+    expect(observer[SIGNALS]).toBeUndefined()
   })
 
   test('clean 处理没有 sources 的 observer', () => {
@@ -390,7 +390,7 @@ describe('Observer 与 Store 集成测试', () => {
       return sum
     })
     expect(sum).toBe(3)
-    expect(observer[SOURCES]!.size).toBe(2)
+    expect(observer[SIGNALS]!.size).toBe(2)
     store1(10)
     expect(sum).toBe(12)
     store2(20)
@@ -547,7 +547,9 @@ describe('createComputed', () => {
 
   test('computed 嵌套属性依赖', () => {
     const store = createStore({ user: { name: 'test', age: 20 } })
-    const info = createComputed(() => `${store.user.name()} is ${store.user.age()}`)
+    const info = createComputed(
+      () => `${store.user.name()} is ${store.user.age()}`,
+    )
     expect(info()).toBe('test is 20')
     store.user.age(30)
     expect(info()).toBe('test is 30')

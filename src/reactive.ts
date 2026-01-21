@@ -6,7 +6,7 @@ export const VALUE = Symbol('VALUE')
 export const CHILDREN = Symbol('CHILDREN')
 export const PARENT = Symbol('PARENT')
 export const OBSERVERS = Symbol('OBSERVERS')
-export const SOURCES = Symbol('SOURCES')
+export const SIGNALS = Symbol('SIGNALS')
 export const UPDATE = Symbol('UPDATE')
 export const SELF = Symbol('SELF')
 
@@ -14,14 +14,14 @@ type Getter<V> = () => V
 type Setter<V> = (value: V | ((value: V) => V)) => void
 type Children<V> = V extends object ? { [K in keyof V]-?: StoreNode<V[K]> } : {}
 
-interface Observable {
+interface Signal {
   [OBSERVERS]?: Set<Observer<any>>
 }
 
 /**
  * 响应式数据节点原始数据
  */
-interface StoreNodeRaw<V> extends Observable, Function {
+interface StoreNodeRaw<V> extends Signal, Function {
   /**
    * 当前节点的根节点
    *
@@ -156,7 +156,7 @@ export function createStore<R>(source: R): StoreNode<R> {
 
 interface Observer<V> {
   [VALUE]: V
-  [SOURCES]?: Set<Observable>
+  [SIGNALS]?: Set<Signal>
   [UPDATE]: ObserverUpdateFunction<V>
 }
 
@@ -180,25 +180,25 @@ export function createObserver<V>(
   return observer
 }
 
-export function track(source: Observable): void {
+export function track(signal: Signal): void {
   if (ActiveObserver) {
-    const observers = source[OBSERVERS] ?? (source[OBSERVERS] = new Set())
+    const observers = signal[OBSERVERS] ?? (signal[OBSERVERS] = new Set())
     observers.add(ActiveObserver)
 
-    const sources =
-      ActiveObserver[SOURCES] ?? (ActiveObserver[SOURCES] = new Set())
-    sources.add(source)
+    const signals =
+      ActiveObserver[SIGNALS] ?? (ActiveObserver[SIGNALS] = new Set())
+    signals.add(signal)
 
-    const parent = (source as StoreNode<unknown>)[PARENT]
+    const parent = (signal as StoreNode<unknown>)[PARENT]
     if (parent) {
       track(parent)
     }
   }
 }
 
-export function trigger(source: Observable): void {
-  if (source[OBSERVERS]) {
-    const observers = Array.from(source[OBSERVERS])
+export function trigger(signal: Signal): void {
+  if (signal[OBSERVERS]) {
+    const observers = Array.from(signal[OBSERVERS])
     for (const observer of observers) {
       runObserver(observer)
     }
@@ -206,11 +206,11 @@ export function trigger(source: Observable): void {
 }
 
 export function cleanObserver(observer: Observer<any>): void {
-  if (observer[SOURCES]) {
-    for (const store of observer[SOURCES]!) {
+  if (observer[SIGNALS]) {
+    for (const store of observer[SIGNALS]!) {
       store[OBSERVERS]?.delete(observer)
     }
-    observer[SOURCES] = undefined
+    observer[SIGNALS] = undefined
   }
 }
 
@@ -230,7 +230,7 @@ export function runObserver(observer: Observer<any>): void {
  * 当计算属性的值变化时，会触发所有依赖该计算属性的 `Observer`。
  * 调用计算属性时，返回计算属性的值，同时执行 `track(computed)`。
  */
-interface Computed<V> extends Observer<V>, Observable, Getter<V> {}
+interface Computed<V> extends Observer<V>, Signal, Getter<V> {}
 
 export function createComputed<V>(
   getter: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
