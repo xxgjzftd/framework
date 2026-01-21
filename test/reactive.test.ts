@@ -4,7 +4,7 @@ import {
   ActiveObserver,
   CHILDREN,
   OBSERVERS,
-  STORES,
+  SOURCES,
   cleanObserver,
   createObserver,
   createStore,
@@ -156,19 +156,19 @@ describe('边界情况', () => {
 describe('createObserver', () => {
   test('创建带初始值的 observer', () => {
     const observer = createObserver((prev) => prev + 1, 0)
-    expect(observer.value).toBe(1)
+    expect(observer.[VALUE]).toBe(1)
   })
 
   test('创建不带初始值的 observer', () => {
     const observer = createObserver(() => 'hello')
-    expect(observer.value).toBe('hello')
+    expect(observer.[VALUE]).toBe('hello')
   })
 
   test('observer 函数接收前一个值', () => {
     const fn = vi.fn((prev: number | undefined) => (prev ?? 0) + 10)
     const observer = createObserver(fn, 5)
     expect(fn).toHaveBeenCalledWith(5)
-    expect(observer.value).toBe(15)
+    expect(observer.[VALUE]).toBe(15)
   })
 
   test('observer 创建时立即执行', () => {
@@ -201,8 +201,8 @@ describe('track', () => {
       readStore(store)
       return 1
     })
-    expect(observer[STORES]).toBeDefined()
-    expect(observer[STORES]!.has(store)).toBe(true)
+    expect(observer[SOURCES]).toBeDefined()
+    expect(observer[SOURCES]!.has(store)).toBe(true)
   })
 
   test('track 递归追踪父节点', () => {
@@ -276,9 +276,9 @@ describe('cleanObserver', () => {
       readStore(store)
       return 1
     })
-    expect(observer[STORES]).toBeDefined()
+    expect(observer[SOURCES]).toBeDefined()
     cleanObserver(observer)
-    expect(observer[STORES]).toBeUndefined()
+    expect(observer[SOURCES]).toBeUndefined()
   })
 
   test('clean 处理没有 stores 的 observer', () => {
@@ -323,11 +323,11 @@ describe('runObserver', () => {
     const observer = createObserver(
       (prev: number | undefined) => (prev ?? 0) + 1,
     )
-    expect(observer.value).toBe(1)
+    expect(observer.[VALUE]).toBe(1)
     runObserver(observer)
-    expect(observer.value).toBe(2)
+    expect(observer.[VALUE]).toBe(2)
     runObserver(observer)
-    expect(observer.value).toBe(3)
+    expect(observer.[VALUE]).toBe(3)
   })
 
   test('嵌套 observer 执行时正确恢复 ActiveObserver', () => {
@@ -375,7 +375,7 @@ describe('Observer 与 Store 集成测试', () => {
       return sum
     })
     expect(sum).toBe(3)
-    expect(observer[STORES]!.size).toBe(2)
+    expect(observer[SOURCES]!.size).toBe(2)
     writeStore(store1, 10)
     expect(sum).toBe(12)
     writeStore(store2, 20)

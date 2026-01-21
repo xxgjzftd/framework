@@ -6,26 +6,28 @@ export const VALUE = Symbol('VALUE')
 export const CHILDREN = Symbol('CHILDREN')
 export const PARENT = Symbol('PARENT')
 export const OBSERVERS = Symbol('OBSERVERS')
-export const STORES = Symbol('STORES')
+export const SOURCES = Symbol('SOURCES')
+export const UPDATE = Symbol('UPDATE')
 
-export type NoInfer<T extends any> = [T][T extends any ? 0 : never]
-export type IfNever<T, Y = true, N = false> = [T] extends [never] ? Y : N
+type Getter<V> = () => V
+type Setter<V> = (value: V | ((value: V) => V)) => void
+type Children<V> = V extends object ? { [K in keyof V]-?: StoreNode<V[K]> } : {}
 
-type Children<T> = T extends object ? { [K in keyof T]-?: StoreNode<T[K]> } : {}
+interface Observable {
+  [OBSERVERS]?: Set<Observer<any>>
+}
 
 /**
- * 响应式数据节点
- *
- * 访问代理数据的 `内部` 属性，相当于访问原始数据的同名属性。
- * 访问代理数据的 `非内部` 属性（也就是 `node[VALUE]` 的属性）时，会返回对应的 `StoreNode`。
+ * 响应式数据节点原始数据
  */
-type StoreNode<V> = {
+interface StoreNodeRaw<V> extends Observable {
   /**
    * 当前节点的根节点。
    *
    * 和 `[PATH]` 属性配合使用，用于读写当前节点的值。
    * 所有子节点引用同一个 `[ROOT]` ，同时 `[ROOT]` 属性不可变，
-   * `writeStore(store, newValue)` 做的是 `store[ROOT].value = newValue`。
+   * 对根节点写入，做的是 `store[ROOT].value = newValue`，
+   * 对非根节点写入，做的是 `set(store[ROOT].value, path, newValue)`。
    * 这样可以确保所有子节点永远引用同一个源数据。
    */
   readonly [ROOT]: { value: unknown }
@@ -39,14 +41,9 @@ type StoreNode<V> = {
   readonly [PATH]: readonly PropertyKey[]
 
   /**
-   * 当前节点的值。
-   *
-   * 根据 `[PATH]` 属性，从 `[ROOT]` 属性中动态获取。
-   */
-  readonly [VALUE]: V
-
-  /**
    * 当前节点的父节点。
+   *
+   * `track(node)` 会递归触发 `track(node[PARENT])` 。
    */
   readonly [PARENT]?: StoreNode<unknown>
 
@@ -56,12 +53,26 @@ type StoreNode<V> = {
    * 缓存已经创建的子节点。
    */
   [CHILDREN]?: Children<V>
+}
 
+/**
+ * 响应式数据节点
+ *
+ * 访问代理数据的 `内部` 属性，相当于访问原始数据的同名属性。
+ * 访问代理数据的 `非内部` 属性（也就是 `node[VALUE]` 的属性）时，会返回对应的 `StoreNode`。
+ * 以无参方式调用代理数据时，返回当前节点的值，同时执行 `track(node)`。
+ * 以有参方式调用代理数据时，写入当前节点的值，同时执行 `trigger(node)`。
+ */
+type StoreNode<V> = StoreNodeRaw<V> & {
   /**
-   * 当前节点的观察者。
+   * 当前节点的值。
+   *
+   * 根据 `[PATH]` 属性，从 `[ROOT]` 属性中动态获取。
    */
-  [OBSERVERS]?: Set<Observer<any>>
-} & Children<V>
+  readonly [VALUE]: V
+} & Getter<V> &
+  Setter<V> &
+  Children<V>
 
 const PASSTHROUGH_KEYS = new Set<PropertyKey>([
   ROOT,
@@ -71,12 +82,14 @@ const PASSTHROUGH_KEYS = new Set<PropertyKey>([
   OBSERVERS,
 ])
 
-const handler: ProxyHandler<Record<PropertyKey, unknown>> = {
+const handler: ProxyHandler<StoreNodeRaw<unknown>> = {
   get(target, key, receiver) {
-    if (PASSTHROUGH_KEYS.has(key)) return target[key]
+    if (PASSTHROUGH_KEYS.has(key)) {
+      return target[key as keyof StoreNodeRaw<unknown>]
+    }
 
-    const root = target[ROOT] as { value: unknown }
-    const path = target[PATH] as PropertyKey[]
+    const root = target[ROOT]
+    const path = target[PATH]
     if (key === VALUE) return get(root.value, path)
 
     target[CHILDREN] = target[CHILDREN] || {}
@@ -86,6 +99,30 @@ const handler: ProxyHandler<Record<PropertyKey, unknown>> = {
       (children[key] = createStoreInternal(root, [...path, key], receiver))
     )
   },
+  apply(target, thisArg, args) {
+    if (args.length === 0) {
+      track(thisArg)
+      return thisArg[VALUE]
+    } else {
+      const prevValue = thisArg[VALUE]
+
+      let value = args[0]
+      if (typeof value === 'function') {
+        value = value(prevValue)
+      }
+      if (prevValue === value) return
+
+      const root = target[ROOT]
+      const path = target[PATH]
+      if (!path.length) {
+        root.value = value
+      } else {
+        set(root.value, path, value)
+      }
+
+      trigger(thisArg)
+    }
+  },
 }
 
 function createStoreInternal(
@@ -94,41 +131,17 @@ function createStoreInternal(
   parent?: StoreNode<unknown>,
 ): StoreNode<unknown> {
   const node = { [ROOT]: root, [PATH]: path, [PARENT]: parent }
-  return new Proxy(node, handler) as StoreNode<unknown>
+  return new Proxy(node, handler) as unknown as StoreNode<unknown>
 }
 
 export function createStore<R>(source: R): StoreNode<R> {
   return createStoreInternal({ value: source }, []) as StoreNode<R>
 }
 
-export function readStore<V>(node: StoreNode<V>): V {
-  track(node)
-  return node[VALUE]
-}
-
-export function writeStore<V>(
-  node: StoreNode<V>,
-  value: V | ((value: V) => V),
-): void {
-  if (typeof value === 'function') {
-    value = (value as (value: V) => V)(node[VALUE])
-  }
-
-  const root = node[ROOT]
-  const path = node[PATH]
-  if (!path.length) {
-    root.value = value
-  } else {
-    set(root.value, path, value)
-  }
-
-  trigger(node)
-}
-
 interface Observer<V> {
-  value: V
-  [STORES]?: Set<StoreNode<any>>
-  update: ObserverUpdateFunction<V>
+  [VALUE]: V
+  [SOURCES]?: Set<Observable>
+  [UPDATE]: ObserverUpdateFunction<V>
 }
 
 type ObserverUpdateFunction<P, N extends P = P> = (prev: P) => N
@@ -146,29 +159,29 @@ export function createObserver<V>(
   update: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
   init?: V,
 ): Observer<V> {
-  const observer = { update, value: init } as Observer<V>
+  const observer = { [UPDATE]: update, [VALUE]: init } as Observer<V>
   runObserver(observer)
   return observer
 }
 
-export function track(node: StoreNode<any>): void {
+export function track(source: Observable): void {
   if (ActiveObserver) {
-    const observers = node[OBSERVERS] ?? (node[OBSERVERS] = new Set())
+    const observers = source[OBSERVERS] ?? (source[OBSERVERS] = new Set())
     observers.add(ActiveObserver)
 
-    const stores =
-      ActiveObserver[STORES] ?? (ActiveObserver[STORES] = new Set())
-    stores.add(node)
+    const sources =
+      ActiveObserver[SOURCES] ?? (ActiveObserver[SOURCES] = new Set())
+    sources.add(source)
 
-    if (node[PARENT]) {
-      track(node[PARENT])
+    if (PARENT in source) {
+      track((source as StoreNode<unknown>)[PARENT]!)
     }
   }
 }
 
-export function trigger(node: StoreNode<any>): void {
-  if (node[OBSERVERS]) {
-    const observers = Array.from(node[OBSERVERS])
+export function trigger(source: Observable): void {
+  if (source[OBSERVERS]) {
+    const observers = Array.from(source[OBSERVERS])
     for (const observer of observers) {
       runObserver(observer)
     }
@@ -176,11 +189,11 @@ export function trigger(node: StoreNode<any>): void {
 }
 
 export function cleanObserver(observer: Observer<any>): void {
-  if (observer[STORES]) {
-    for (const store of observer[STORES]!) {
+  if (observer[SOURCES]) {
+    for (const store of observer[SOURCES]!) {
       store[OBSERVERS]?.delete(observer)
     }
-    observer[STORES] = undefined
+    observer[SOURCES] = undefined
   }
 }
 
@@ -188,6 +201,45 @@ export function runObserver(observer: Observer<any>): void {
   cleanObserver(observer)
   const prevActiveObserver = ActiveObserver
   ActiveObserver = observer
-  observer.value = observer.update(observer.value)
+  observer[VALUE] = observer[UPDATE](observer[VALUE])
   ActiveObserver = prevActiveObserver
+}
+
+/**
+ * 计算属性
+ *
+ * 计算属性是一个 `Observer`，它依赖的响应式数据（可能是 `StoreNode` 或其他 `Computed`）发生变化时，会自动重新计算。
+ * 同时又是一个 `Observable`，可以被其他 `Observer` 依赖。
+ * 当计算属性的值变化时，会触发所有依赖该计算属性的 `Observer`。
+ * 调用计算属性时，返回计算属性的值，同时执行 `track(computed)`。
+ */
+interface Computed<V> extends Observer<V>, Observable, Getter<V> {}
+
+export function createComputed<V>(
+  getter: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
+): Computed<V>
+export function createComputed<V>(
+  getter: ObserverUpdateFunction<NoInfer<V>, V>,
+  init: V,
+): Computed<V>
+export function createComputed<V>(
+  getter: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
+  init?: V,
+): Computed<V> {
+  const computed = (() => {
+    track(computed)
+    if (!(VALUE in computed)) {
+      const observer = createObserver((prev: V | undefined) => {
+        const value = getter(prev)
+        if (value !== prev && VALUE in computed) {
+          ;(computed as Observer<V>)[VALUE] = value
+          trigger(computed)
+        }
+        return value
+      }, init) as Observer<V>
+      Object.assign(computed, observer)
+    }
+    return computed[VALUE]
+  }) as Computed<V>
+  return computed
 }
