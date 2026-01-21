@@ -9,6 +9,7 @@ export const OBSERVERS = Symbol('OBSERVERS')
 export const SIGNALS = Symbol('SIGNALS')
 export const UPDATE = Symbol('UPDATE')
 export const SELF = Symbol('SELF')
+export const COMPUTING = Symbol('COMPUTING')
 
 type Getter<V> = () => V
 type Setter<V> = (value: V | ((value: V) => V)) => void
@@ -221,8 +222,11 @@ export function runObserver(observer: Observer<any>): void {
   cleanObserver(observer)
   const prevActiveObserver = ActiveObserver
   ActiveObserver = observer
-  observer[VALUE] = observer[UPDATE](observer[VALUE])
-  ActiveObserver = prevActiveObserver
+  try {
+    observer[VALUE] = observer[UPDATE](observer[VALUE])
+  } finally {
+    ActiveObserver = prevActiveObserver
+  }
 }
 
 /**
@@ -233,7 +237,9 @@ export function runObserver(observer: Observer<any>): void {
  * 当计算属性的值变化时，会触发所有依赖该计算属性的 `Observer`。
  * 调用计算属性时，返回计算属性的值，同时执行 `track(computed)`。
  */
-interface Computed<V> extends Observer<V>, Signal, Getter<V> {}
+interface Computed<V> extends Observer<V>, Signal, Getter<V> {
+  [COMPUTING]?: boolean
+}
 
 export function createComputed<V>(
   getter: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
@@ -247,17 +253,25 @@ export function createComputed<V>(
   init?: V,
 ): Computed<V> {
   const computed = (() => {
+    if (computed[COMPUTING]) {
+      throw new Error('Circular dependency detected in computed')
+    }
     track(computed)
     if (!(VALUE in computed)) {
-      const observer = createObserver((prev: V | undefined) => {
-        const value = getter(prev)
-        if (value !== prev && VALUE in computed) {
-          ;(computed as Observer<V>)[VALUE] = value
-          trigger(computed)
-        }
-        return value
-      }, init) as Observer<V>
-      Object.assign(computed, observer)
+      ;(computed as Computed<V>)[COMPUTING] = true
+      try {
+        const observer = createObserver((prev: V | undefined) => {
+          const value = getter(prev)
+          if (value !== prev && VALUE in computed) {
+            ;(computed as Computed<V>)[VALUE] = value
+            trigger(computed)
+          }
+          return value
+        }, init) as Observer<V>
+        Object.assign(computed, observer)
+      } finally {
+        ;(computed as Computed<V>)[COMPUTING] = false
+      }
     }
     return computed[VALUE]
   }) as Computed<V>

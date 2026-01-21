@@ -366,6 +366,16 @@ describe('runObserver', () => {
     expect(innerObserverRef).not.toBe(outerObserver)
     expect(ActiveObserver).toBe(null)
   })
+
+  test('observer 抛出错误时正确恢复 ActiveObserver', () => {
+    expect(ActiveObserver).toBe(null)
+    expect(() => {
+      createObserver(() => {
+        throw new Error('test error')
+      })
+    }).toThrow('test error')
+    expect(ActiveObserver).toBe(null)
+  })
 })
 
 describe('Observer 与 Store 集成测试', () => {
@@ -553,5 +563,22 @@ describe('createComputed', () => {
     expect(info()).toBe('test is 20')
     store.user.age(30)
     expect(info()).toBe('test is 30')
+  })
+
+  test('computed 循环依赖检测 - 自引用', () => {
+    const computed: ReturnType<typeof createComputed<number>> = createComputed(
+      () => computed() + 1,
+    )
+    expect(() => computed()).toThrow('Circular dependency detected in computed')
+  })
+
+  test('computed 循环依赖检测 - 间接引用', () => {
+    const a: ReturnType<typeof createComputed<number>> = createComputed(
+      () => b() + 1,
+    )
+    const b: ReturnType<typeof createComputed<number>> = createComputed(
+      () => a() + 1,
+    )
+    expect(() => a()).toThrow('Circular dependency detected in computed')
   })
 })
