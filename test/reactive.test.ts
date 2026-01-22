@@ -7,7 +7,6 @@ import {
   OBSERVERS,
   PendingObservers,
   SIGNALS,
-  VALUE,
   batch,
   cleanObserver,
   createComputed,
@@ -99,7 +98,6 @@ describe('store setter', () => {
     const observer = createObserver(() => {
       store()
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -175,37 +173,20 @@ describe('边界情况', () => {
 })
 
 describe('createObserver', () => {
-  test('创建带初始值的 observer', () => {
-    const observer = createObserver((prev) => prev + 1, 0)
-    expect(observer[VALUE]).toBe(0)
-    runObserver(observer)
-    expect(observer[VALUE]).toBe(1)
-  })
-
-  test('创建不带初始值的 observer', () => {
-    const observer = createObserver(() => 'hello')
-    expect(observer[VALUE]).toBe(undefined)
-    runObserver(observer)
-    expect(observer[VALUE]).toBe('hello')
-  })
-
-  test('observer 函数接收前一个值', () => {
-    const fn = vi.fn((prev: number | undefined) => (prev ?? 0) + 10)
-    const observer = createObserver(fn, 5)
+  test('创建 observer', () => {
+    const fn = vi.fn()
+    const observer = createObserver(fn)
     expect(fn).not.toHaveBeenCalled()
-    runObserver(observer)
-    expect(fn).toHaveBeenCalledWith(5)
-    expect(observer[VALUE]).toBe(15)
   })
 
   test('observer 创建时不立即执行', () => {
-    const fn = vi.fn(() => 'executed')
+    const fn = vi.fn()
     createObserver(fn)
     expect(fn).not.toHaveBeenCalled()
   })
 
   test('runObserver 执行 observer', () => {
-    const fn = vi.fn(() => 'executed')
+    const fn = vi.fn()
     const observer = createObserver(fn)
     runObserver(observer)
     expect(fn).toHaveBeenCalledTimes(1)
@@ -223,7 +204,6 @@ describe('track', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
-      return 1
     })
     runObserver(observer)
     expect(store[OBSERVERS]).toBeDefined()
@@ -234,7 +214,6 @@ describe('track', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
-      return 1
     })
     runObserver(observer)
     expect(observer[SIGNALS]).toBeDefined()
@@ -245,7 +224,6 @@ describe('track', () => {
     const store = createStore({ a: { b: 1 } })
     const observer = createObserver(() => {
       store.a.b()
-      return 1
     })
     runObserver(observer)
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
@@ -261,7 +239,6 @@ describe('trigger', () => {
     const observer = createObserver(() => {
       store()
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -281,12 +258,10 @@ describe('trigger', () => {
     const observer1 = createObserver(() => {
       store()
       count1++
-      return count1
     })
     const observer2 = createObserver(() => {
       store()
       count2++
-      return count2
     })
     runObserver(observer1)
     runObserver(observer2)
@@ -303,7 +278,6 @@ describe('cleanObserver', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
-      return 1
     })
     runObserver(observer)
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
@@ -315,7 +289,6 @@ describe('cleanObserver', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
-      return 1
     })
     runObserver(observer)
     expect(observer[SIGNALS]).toBeDefined()
@@ -324,7 +297,7 @@ describe('cleanObserver', () => {
   })
 
   test('clean 处理没有 sources 的 observer', () => {
-    const observer = createObserver(() => 1)
+    const observer = createObserver(() => {})
     expect(() => cleanObserver(observer)).not.toThrow()
   })
 
@@ -334,7 +307,6 @@ describe('cleanObserver', () => {
     const observer = createObserver(() => {
       onCleanup(cleanup1)
       onCleanup(cleanup2)
-      return 1
     })
     runObserver(observer)
     expect(cleanup1).not.toHaveBeenCalled()
@@ -347,7 +319,6 @@ describe('cleanObserver', () => {
   test('clean 清空 observer 的 CLEANUPS', () => {
     const observer = createObserver(() => {
       onCleanup(() => {})
-      return 1
     })
     runObserver(observer)
     expect(observer[CLEANUPS]).toBeDefined()
@@ -357,7 +328,7 @@ describe('cleanObserver', () => {
 })
 
 describe('runObserver', () => {
-  test('run 在执行前清理 observer', () => {
+  test('在执行前清理 observer', () => {
     const store1 = createStore(1)
     const store2 = createStore(2)
     let useStore1 = true
@@ -367,7 +338,6 @@ describe('runObserver', () => {
       } else {
         store2()
       }
-      return 1
     })
     runObserver(observer)
     expect(store1[OBSERVERS]!.has(observer)).toBe(true)
@@ -378,28 +348,15 @@ describe('runObserver', () => {
     expect(store2[OBSERVERS]!.has(observer)).toBe(true)
   })
 
-  test('run 正确设置和恢复 ActiveObserver', () => {
+  test('正确设置和恢复 ActiveObserver', () => {
     expect(ActiveObserver).toBe(null)
     let capturedObserver: unknown = null
     const observer = createObserver(() => {
       capturedObserver = ActiveObserver
-      return 1
     })
     runObserver(observer)
     expect(capturedObserver).toBe(observer)
     expect(ActiveObserver).toBe(null)
-  })
-
-  test('run 用函数返回值更新 observer[VALUE]', () => {
-    const observer = createObserver(
-      (prev: number | undefined) => (prev ?? 0) + 1,
-    )
-    runObserver(observer)
-    expect(observer[VALUE]).toBe(1)
-    runObserver(observer)
-    expect(observer[VALUE]).toBe(2)
-    runObserver(observer)
-    expect(observer[VALUE]).toBe(3)
   })
 
   test('嵌套 observer 执行时正确恢复 ActiveObserver', () => {
@@ -414,10 +371,8 @@ describe('runObserver', () => {
       const innerObserver = createObserver(() => {
         innerObserverRef = ActiveObserver
         innerStore()
-        return 'inner'
       })
       runObserver(innerObserver)
-      return 'outer'
     })
     runObserver(outerObserver)
 
@@ -442,7 +397,6 @@ describe('Observer 与 Store 集成测试', () => {
     let value = 0
     const observer = createObserver(() => {
       value = store()
-      return value
     })
     runObserver(observer)
     expect(value).toBe(1)
@@ -456,7 +410,6 @@ describe('Observer 与 Store 集成测试', () => {
     let sum = 0
     const observer = createObserver(() => {
       sum = store1() + store2()
-      return sum
     })
     runObserver(observer)
     expect(sum).toBe(3)
@@ -479,7 +432,6 @@ describe('Observer 与 Store 集成测试', () => {
       } else {
         store2()
       }
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -499,7 +451,6 @@ describe('Observer 与 Store 集成测试', () => {
     let value = 0
     const observer = createObserver(() => {
       value = store.a.b()
-      return value
     })
     runObserver(observer)
     expect(value).toBe(1)
@@ -512,7 +463,6 @@ describe('Observer 与 Store 集成测试', () => {
     let value = 0
     const observer = createObserver(() => {
       value = store.a()
-      return value
     })
     runObserver(observer)
     expect(value).toBe(1)
@@ -567,7 +517,6 @@ describe('createComputed', () => {
     let value = 0
     const observer = createObserver(() => {
       value = doubled()
-      return value
     })
     runObserver(observer)
     expect(value).toBe(2)
@@ -610,7 +559,6 @@ describe('createComputed', () => {
     const observer = createObserver(() => {
       isPositive()
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -655,7 +603,6 @@ describe('batch', () => {
     const observer = createObserver(() => {
       store()
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -680,7 +627,6 @@ describe('batch', () => {
     const observer = createObserver(() => {
       store()
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -712,7 +658,6 @@ describe('batch', () => {
       store1()
       store2()
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -732,7 +677,6 @@ describe('untrack', () => {
     const observer = createObserver(() => {
       untrack(() => store())
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -757,7 +701,6 @@ describe('untrack', () => {
         innerObserver = ActiveObserver
       })
       store()
-      return 1
     })
     runObserver(observer)
 
@@ -773,7 +716,6 @@ describe('untrack', () => {
       store1()
       untrack(() => store2())
       runCount++
-      return runCount
     })
     runObserver(observer)
     expect(runCount).toBe(1)
@@ -789,7 +731,6 @@ describe('onCleanup', () => {
     const cleanup = vi.fn()
     const observer = createObserver(() => {
       onCleanup(cleanup)
-      return 1
     })
     runObserver(observer)
     expect(cleanup).not.toHaveBeenCalled()
@@ -803,7 +744,6 @@ describe('onCleanup', () => {
     const observer = createObserver(() => {
       onCleanup(cleanup)
       store()
-      return 1
     })
     runObserver(observer)
     expect(cleanup).not.toHaveBeenCalled()
@@ -817,7 +757,6 @@ describe('onCleanup', () => {
       onCleanup(() => order.push(1))
       onCleanup(() => order.push(2))
       onCleanup(() => order.push(3))
-      return 1
     })
     runObserver(observer)
     cleanObserver(observer)
@@ -834,7 +773,6 @@ describe('onCleanup', () => {
     const observer = createObserver(() => {
       onCleanup(cleanup)
       store()
-      return 1
     })
     runObserver(observer)
     store(2)
