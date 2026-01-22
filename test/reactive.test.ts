@@ -3,16 +3,21 @@ import { describe, expect, test, vi } from 'vitest'
 import {
   ActiveObserver,
   CHILDREN,
+  CLEANUPS,
   OBSERVERS,
+  PendingObservers,
   SIGNALS,
   VALUE,
+  batch,
   cleanObserver,
   createComputed,
   createObserver,
   createStore,
+  onCleanup,
   runObserver,
   track,
   trigger,
+  untrack,
 } from '../src/reactive'
 
 describe('createStore', () => {
@@ -91,11 +96,12 @@ describe('store setter', () => {
   test('相同值不触发更新', () => {
     const store = createStore(1)
     let runCount = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       store()
       runCount++
       return runCount
     })
+    runObserver(observer)
     expect(runCount).toBe(1)
     store(1)
     expect(runCount).toBe(1)
@@ -171,24 +177,37 @@ describe('边界情况', () => {
 describe('createObserver', () => {
   test('创建带初始值的 observer', () => {
     const observer = createObserver((prev) => prev + 1, 0)
+    expect(observer[VALUE]).toBe(0)
+    runObserver(observer)
     expect(observer[VALUE]).toBe(1)
   })
 
   test('创建不带初始值的 observer', () => {
     const observer = createObserver(() => 'hello')
+    expect(observer[VALUE]).toBe(undefined)
+    runObserver(observer)
     expect(observer[VALUE]).toBe('hello')
   })
 
   test('observer 函数接收前一个值', () => {
     const fn = vi.fn((prev: number | undefined) => (prev ?? 0) + 10)
     const observer = createObserver(fn, 5)
+    expect(fn).not.toHaveBeenCalled()
+    runObserver(observer)
     expect(fn).toHaveBeenCalledWith(5)
     expect(observer[VALUE]).toBe(15)
   })
 
-  test('observer 创建时立即执行', () => {
+  test('observer 创建时不立即执行', () => {
     const fn = vi.fn(() => 'executed')
     createObserver(fn)
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  test('runObserver 执行 observer', () => {
+    const fn = vi.fn(() => 'executed')
+    const observer = createObserver(fn)
+    runObserver(observer)
     expect(fn).toHaveBeenCalledTimes(1)
   })
 })
@@ -206,6 +225,7 @@ describe('track', () => {
       store()
       return 1
     })
+    runObserver(observer)
     expect(store[OBSERVERS]).toBeDefined()
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
   })
@@ -216,6 +236,7 @@ describe('track', () => {
       store()
       return 1
     })
+    runObserver(observer)
     expect(observer[SIGNALS]).toBeDefined()
     expect(observer[SIGNALS]!.has(store)).toBe(true)
   })
@@ -226,6 +247,7 @@ describe('track', () => {
       store.a.b()
       return 1
     })
+    runObserver(observer)
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
     expect(store.a[OBSERVERS]!.has(observer)).toBe(true)
     expect(store.a.b[OBSERVERS]!.has(observer)).toBe(true)
@@ -236,11 +258,12 @@ describe('trigger', () => {
   test('trigger 执行所有观察该 store 的 observer', () => {
     const store = createStore(1)
     let runCount = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       store()
       runCount++
       return runCount
     })
+    runObserver(observer)
     expect(runCount).toBe(1)
     trigger(store)
     expect(runCount).toBe(2)
@@ -255,16 +278,18 @@ describe('trigger', () => {
     const store = createStore(1)
     let count1 = 0
     let count2 = 0
-    createObserver(() => {
+    const observer1 = createObserver(() => {
       store()
       count1++
       return count1
     })
-    createObserver(() => {
+    const observer2 = createObserver(() => {
       store()
       count2++
       return count2
     })
+    runObserver(observer1)
+    runObserver(observer2)
     expect(count1).toBe(1)
     expect(count2).toBe(1)
     trigger(store)
@@ -280,6 +305,7 @@ describe('cleanObserver', () => {
       store()
       return 1
     })
+    runObserver(observer)
     expect(store[OBSERVERS]!.has(observer)).toBe(true)
     cleanObserver(observer)
     expect(store[OBSERVERS]!.has(observer)).toBe(false)
@@ -291,6 +317,7 @@ describe('cleanObserver', () => {
       store()
       return 1
     })
+    runObserver(observer)
     expect(observer[SIGNALS]).toBeDefined()
     cleanObserver(observer)
     expect(observer[SIGNALS]).toBeUndefined()
@@ -299,6 +326,33 @@ describe('cleanObserver', () => {
   test('clean 处理没有 sources 的 observer', () => {
     const observer = createObserver(() => 1)
     expect(() => cleanObserver(observer)).not.toThrow()
+  })
+
+  test('clean 执行所有 cleanup 函数', () => {
+    const cleanup1 = vi.fn()
+    const cleanup2 = vi.fn()
+    const observer = createObserver(() => {
+      onCleanup(cleanup1)
+      onCleanup(cleanup2)
+      return 1
+    })
+    runObserver(observer)
+    expect(cleanup1).not.toHaveBeenCalled()
+    expect(cleanup2).not.toHaveBeenCalled()
+    cleanObserver(observer)
+    expect(cleanup1).toHaveBeenCalledTimes(1)
+    expect(cleanup2).toHaveBeenCalledTimes(1)
+  })
+
+  test('clean 清空 observer 的 CLEANUPS', () => {
+    const observer = createObserver(() => {
+      onCleanup(() => {})
+      return 1
+    })
+    runObserver(observer)
+    expect(observer[CLEANUPS]).toBeDefined()
+    cleanObserver(observer)
+    expect(observer[CLEANUPS]).toBeUndefined()
   })
 })
 
@@ -315,6 +369,7 @@ describe('runObserver', () => {
       }
       return 1
     })
+    runObserver(observer)
     expect(store1[OBSERVERS]!.has(observer)).toBe(true)
     expect(store2[OBSERVERS]).toBeUndefined()
     useStore1 = false
@@ -330,6 +385,7 @@ describe('runObserver', () => {
       capturedObserver = ActiveObserver
       return 1
     })
+    runObserver(observer)
     expect(capturedObserver).toBe(observer)
     expect(ActiveObserver).toBe(null)
   })
@@ -338,6 +394,7 @@ describe('runObserver', () => {
     const observer = createObserver(
       (prev: number | undefined) => (prev ?? 0) + 1,
     )
+    runObserver(observer)
     expect(observer[VALUE]).toBe(1)
     runObserver(observer)
     expect(observer[VALUE]).toBe(2)
@@ -354,13 +411,15 @@ describe('runObserver', () => {
     const outerObserver = createObserver(() => {
       outerObserverRef = ActiveObserver
       outerStore()
-      createObserver(() => {
+      const innerObserver = createObserver(() => {
         innerObserverRef = ActiveObserver
         innerStore()
         return 'inner'
       })
+      runObserver(innerObserver)
       return 'outer'
     })
+    runObserver(outerObserver)
 
     expect(outerObserverRef).toBe(outerObserver)
     expect(innerObserverRef).not.toBe(outerObserver)
@@ -369,11 +428,10 @@ describe('runObserver', () => {
 
   test('observer 抛出错误时正确恢复 ActiveObserver', () => {
     expect(ActiveObserver).toBe(null)
-    expect(() => {
-      createObserver(() => {
-        throw new Error('test error')
-      })
-    }).toThrow('test error')
+    const observer = createObserver(() => {
+      throw new Error('test error')
+    })
+    expect(() => runObserver(observer)).toThrow('test error')
     expect(ActiveObserver).toBe(null)
   })
 })
@@ -382,10 +440,11 @@ describe('Observer 与 Store 集成测试', () => {
   test('store setter 触发 observer 重新执行', () => {
     const store = createStore(1)
     let value = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       value = store()
       return value
     })
+    runObserver(observer)
     expect(value).toBe(1)
     store(10)
     expect(value).toBe(10)
@@ -399,6 +458,7 @@ describe('Observer 与 Store 集成测试', () => {
       sum = store1() + store2()
       return sum
     })
+    runObserver(observer)
     expect(sum).toBe(3)
     expect(observer[SIGNALS]!.size).toBe(2)
     store1(10)
@@ -412,7 +472,7 @@ describe('Observer 与 Store 集成测试', () => {
     const store2 = createStore(2)
     let useStore1 = true
     let runCount = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       runCount++
       if (useStore1) {
         store1()
@@ -421,6 +481,7 @@ describe('Observer 与 Store 集成测试', () => {
       }
       return runCount
     })
+    runObserver(observer)
     expect(runCount).toBe(1)
     store1(10)
     expect(runCount).toBe(2)
@@ -436,10 +497,11 @@ describe('Observer 与 Store 集成测试', () => {
   test('访问嵌套属性时追踪父节点', () => {
     const store = createStore({ a: { b: 1 } })
     let value = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       value = store.a.b()
       return value
     })
+    runObserver(observer)
     expect(value).toBe(1)
     store.a.b(10)
     expect(value).toBe(10)
@@ -448,10 +510,11 @@ describe('Observer 与 Store 集成测试', () => {
   test('更新父节点触发子节点 observer', () => {
     const store = createStore({ a: 1 })
     let value = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       value = store.a()
       return value
     })
+    runObserver(observer)
     expect(value).toBe(1)
     store({ a: 100 })
     expect(value).toBe(100)
@@ -502,10 +565,11 @@ describe('createComputed', () => {
     const store = createStore(1)
     const doubled = createComputed(() => store() * 2)
     let value = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       value = doubled()
       return value
     })
+    runObserver(observer)
     expect(value).toBe(2)
     store(5)
     expect(value).toBe(10)
@@ -543,11 +607,12 @@ describe('createComputed', () => {
     const store = createStore(1)
     const isPositive = createComputed(() => store() > 0)
     let runCount = 0
-    createObserver(() => {
+    const observer = createObserver(() => {
       isPositive()
       runCount++
       return runCount
     })
+    runObserver(observer)
     expect(runCount).toBe(1)
     store(2)
     expect(runCount).toBe(1)
@@ -580,5 +645,201 @@ describe('createComputed', () => {
       () => a() + 1,
     )
     expect(() => a()).toThrow('Circular dependency detected in computed')
+  })
+})
+
+describe('batch', () => {
+  test('batch 内多次更新只触发一次 observer', () => {
+    const store = createStore(1)
+    let runCount = 0
+    const observer = createObserver(() => {
+      store()
+      runCount++
+      return runCount
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+
+    batch(() => {
+      store(2)
+      store(3)
+      store(4)
+    })
+    expect(runCount).toBe(2)
+    expect(store()).toBe(4)
+  })
+
+  test('batch 返回函数返回值', () => {
+    const result = batch(() => 'hello')
+    expect(result).toBe('hello')
+  })
+
+  test('batch 嵌套时只在最外层执行 observers', () => {
+    const store = createStore(1)
+    let runCount = 0
+    const observer = createObserver(() => {
+      store()
+      runCount++
+      return runCount
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+
+    batch(() => {
+      store(2)
+      batch(() => {
+        store(3)
+      })
+      expect(runCount).toBe(1)
+      store(4)
+    })
+    expect(runCount).toBe(2)
+  })
+
+  test('batch 内 PendingObservers 被正确设置', () => {
+    expect(PendingObservers).toBe(null)
+    batch(() => {
+      expect(PendingObservers).not.toBe(null)
+    })
+    expect(PendingObservers).toBe(null)
+  })
+
+  test('batch 内多个 store 更新', () => {
+    const store1 = createStore(1)
+    const store2 = createStore(2)
+    let runCount = 0
+    const observer = createObserver(() => {
+      store1()
+      store2()
+      runCount++
+      return runCount
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+
+    batch(() => {
+      store1(10)
+      store2(20)
+    })
+    expect(runCount).toBe(2)
+  })
+})
+
+describe('untrack', () => {
+  test('untrack 内读取 store 不建立依赖', () => {
+    const store = createStore(1)
+    let runCount = 0
+    const observer = createObserver(() => {
+      untrack(() => store())
+      runCount++
+      return runCount
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+    store(2)
+    expect(runCount).toBe(1)
+  })
+
+  test('untrack 返回函数返回值', () => {
+    const store = createStore('hello')
+    const result = untrack(() => store())
+    expect(result).toBe('hello')
+  })
+
+  test('untrack 后恢复 ActiveObserver', () => {
+    let innerObserver: unknown = null
+    let outerObserver: unknown = null
+    const store = createStore(1)
+
+    const observer = createObserver(() => {
+      outerObserver = ActiveObserver
+      untrack(() => {
+        innerObserver = ActiveObserver
+      })
+      store()
+      return 1
+    })
+    runObserver(observer)
+
+    expect(outerObserver).toBe(observer)
+    expect(innerObserver).toBe(null)
+  })
+
+  test('untrack 部分依赖', () => {
+    const store1 = createStore(1)
+    const store2 = createStore(2)
+    let runCount = 0
+    const observer = createObserver(() => {
+      store1()
+      untrack(() => store2())
+      runCount++
+      return runCount
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+    store1(10)
+    expect(runCount).toBe(2)
+    store2(20)
+    expect(runCount).toBe(2)
+  })
+})
+
+describe('onCleanup', () => {
+  test('onCleanup 注册清理函数', () => {
+    const cleanup = vi.fn()
+    const observer = createObserver(() => {
+      onCleanup(cleanup)
+      return 1
+    })
+    runObserver(observer)
+    expect(cleanup).not.toHaveBeenCalled()
+    cleanObserver(observer)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  test('onCleanup 在 observer 重新执行前调用', () => {
+    const store = createStore(1)
+    const cleanup = vi.fn()
+    const observer = createObserver(() => {
+      onCleanup(cleanup)
+      store()
+      return 1
+    })
+    runObserver(observer)
+    expect(cleanup).not.toHaveBeenCalled()
+    store(2)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  test('onCleanup 多个清理函数按注册顺序执行', () => {
+    const order: number[] = []
+    const observer = createObserver(() => {
+      onCleanup(() => order.push(1))
+      onCleanup(() => order.push(2))
+      onCleanup(() => order.push(3))
+      return 1
+    })
+    runObserver(observer)
+    cleanObserver(observer)
+    expect(order).toEqual([1, 2, 3])
+  })
+
+  test('onCleanup 在 ActiveObserver 外调用不做任何操作', () => {
+    expect(() => onCleanup(() => {})).not.toThrow()
+  })
+
+  test('onCleanup 每次执行重新注册', () => {
+    const store = createStore(1)
+    const cleanup = vi.fn()
+    const observer = createObserver(() => {
+      onCleanup(cleanup)
+      store()
+      return 1
+    })
+    runObserver(observer)
+    store(2)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    store(3)
+    expect(cleanup).toHaveBeenCalledTimes(2)
   })
 })

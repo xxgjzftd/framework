@@ -299,6 +299,8 @@ export function createComputed<V>(
   const observer = createObserver((prev: V | undefined) => {
     const value = getter(prev)
     if (value !== prev) {
+      // 先更新值，再触发下游 observer
+      computed[VALUE] = value
       trigger(computed)
     }
     return value
