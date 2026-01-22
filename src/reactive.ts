@@ -9,7 +9,7 @@ export const OBSERVERS = Symbol('OBSERVERS')
 export const SIGNALS = Symbol('SIGNALS')
 export const UPDATE = Symbol('UPDATE')
 export const SELF = Symbol('SELF')
-export const COMPUTING = Symbol('COMPUTING')
+export const CLEANUPS = Symbol('CLEANUPS')
 
 type Getter<V> = () => V
 type Setter<V> = (value: V | ((value: V) => V)) => void
@@ -162,11 +162,13 @@ interface Observer<V> {
   [VALUE]: V
   [SIGNALS]?: Set<Signal>
   [UPDATE]: ObserverUpdateFunction<V>
+  [CLEANUPS]?: (() => void)[]
 }
 
 type ObserverUpdateFunction<P, N extends P = P> = (prev: P) => N
 
 export let ActiveObserver: Observer<any> | null = null
+export let PendingObservers: Set<Observer<any>> | null = null
 
 export function createObserver<V>(
   update: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
@@ -179,9 +181,7 @@ export function createObserver<V>(
   update: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
   init?: V,
 ): Observer<V> {
-  const observer = { [UPDATE]: update, [VALUE]: init } as Observer<V>
-  runObserver(observer)
-  return observer
+  return { [UPDATE]: update, [VALUE]: init } as Observer<V>
 }
 
 export function track(signal: Signal): void {
@@ -204,12 +204,28 @@ export function trigger(signal: Signal): void {
   if (signal[OBSERVERS]) {
     const observers = Array.from(signal[OBSERVERS])
     for (const observer of observers) {
-      runObserver(observer)
+      if (PendingObservers) {
+        PendingObservers.add(observer)
+      } else {
+        runObserver(observer)
+      }
     }
   }
 }
 
+export function onCleanup(fn: () => void): void {
+  if (ActiveObserver) {
+    ;(ActiveObserver[CLEANUPS] ?? (ActiveObserver[CLEANUPS] = [])).push(fn)
+  }
+}
+
 export function cleanObserver(observer: Observer<any>): void {
+  if (observer[CLEANUPS]) {
+    for (const fn of observer[CLEANUPS]!) {
+      fn()
+    }
+    observer[CLEANUPS] = undefined
+  }
   if (observer[SIGNALS]) {
     for (const store of observer[SIGNALS]!) {
       store[OBSERVERS]?.delete(observer)
@@ -229,6 +245,33 @@ export function runObserver(observer: Observer<any>): void {
   }
 }
 
+export function batch<T>(fn: () => T): T {
+  if (PendingObservers) {
+    return fn()
+  }
+
+  PendingObservers = new Set()
+  try {
+    const result = fn()
+    for (const observer of PendingObservers) {
+      runObserver(observer)
+    }
+    return result
+  } finally {
+    PendingObservers = null
+  }
+}
+
+export function untrack<T>(fn: () => T): T {
+  const prevActiveObserver = ActiveObserver
+  ActiveObserver = null
+  try {
+    return fn()
+  } finally {
+    ActiveObserver = prevActiveObserver
+  }
+}
+
 /**
  * 计算属性
  *
@@ -237,9 +280,7 @@ export function runObserver(observer: Observer<any>): void {
  * 当计算属性的值变化时，会触发所有依赖该计算属性的 `Observer`。
  * 调用计算属性时，返回计算属性的值，同时执行 `track(computed)`。
  */
-interface Computed<V> extends Observer<V>, Signal, Getter<V> {
-  [COMPUTING]?: boolean
-}
+interface Computed<V> extends Observer<V>, Signal, Getter<V> {}
 
 export function createComputed<V>(
   getter: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
@@ -252,28 +293,32 @@ export function createComputed<V>(
   getter: ObserverUpdateFunction<NoInfer<V> | undefined, V>,
   init?: V,
 ): Computed<V> {
-  const computed = (() => {
-    if (computed[COMPUTING]) {
+  let initialized = false
+  let computing = false
+
+  const observer = createObserver((prev: V | undefined) => {
+    const value = getter(prev)
+    if (value !== prev) {
+      trigger(computed)
+    }
+    return value
+  }, init)
+  const computed = Object.assign(() => {
+    if (computing) {
       throw new Error('Circular dependency detected in computed')
     }
-    track(computed)
-    if (!(VALUE in computed)) {
-      ;(computed as Computed<V>)[COMPUTING] = true
+    if (!initialized) {
+      initialized = true
+      computing = true
       try {
-        const observer = createObserver((prev: V | undefined) => {
-          const value = getter(prev)
-          if (value !== prev && VALUE in computed) {
-            ;(computed as Computed<V>)[VALUE] = value
-            trigger(computed)
-          }
-          return value
-        }, init) as Observer<V>
-        Object.assign(computed, observer)
+        runObserver(computed)
       } finally {
-        ;(computed as Computed<V>)[COMPUTING] = false
+        computing = false
       }
     }
+    track(computed)
     return computed[VALUE]
-  }) as Computed<V>
+  }, observer) as Computed<V>
+
   return computed
 }
