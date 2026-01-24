@@ -2,18 +2,18 @@ import { describe, expect, test, vi } from 'vitest'
 
 import {
   ActiveObserver,
-  CHILDREN,
-  CLEANUPS,
-  OBSERVERS,
-  PendingObservers,
-  SIGNALS,
   batch,
+  CHILDREN,
   cleanObserver,
+  CLEANUPS,
   createComputed,
   createObserver,
   createStore,
+  OBSERVERS,
   onCleanup,
+  PendingObservers,
   runObserver,
+  SIGNALS,
   track,
   trigger,
   untrack,
@@ -37,7 +37,7 @@ describe('createStore', () => {
   })
 
   test('创建嵌套对象 store', () => {
-    const data = { obj: { foo: 1, bar: 'test' } }
+    const data = { obj: { bar: 'test', foo: 1 } }
     const store = createStore(data)
     expect(store()).toBe(data)
   })
@@ -50,7 +50,7 @@ describe('store getter', () => {
   })
 
   test('读取对象值', () => {
-    const obj = { name: 'test', count: 10 }
+    const obj = { count: 10, name: 'test' }
     const store = createStore(obj)
     expect(store()).toBe(obj)
   })
@@ -115,8 +115,8 @@ describe('proxy 行为', () => {
     expect(store[CHILDREN]).toBeUndefined()
     expect(store.x()).toBe(10)
     expect(store[CHILDREN]).toBeDefined()
-    expect(store[CHILDREN]!.x).toBe(store.x)
-    expect(store[CHILDREN]!.y).toBeUndefined()
+    expect(store[CHILDREN]?.x).toBe(store.x)
+    expect(store[CHILDREN]?.y).toBeUndefined()
   })
 
   test('子节点缓存 - 多次访问返回相同引用', () => {
@@ -142,6 +142,7 @@ describe('边界情况', () => {
 
   test('undefined 值', () => {
     const store = createStore(undefined)
+    // eslint-disable-next-line @typescript-eslint/no-confusing-void-expression
     expect(store()).toBe(undefined)
   })
 
@@ -175,7 +176,7 @@ describe('边界情况', () => {
 describe('createObserver', () => {
   test('创建 observer', () => {
     const fn = vi.fn()
-    const observer = createObserver(fn)
+    createObserver(fn)
     expect(fn).not.toHaveBeenCalled()
   })
 
@@ -207,7 +208,7 @@ describe('track', () => {
     })
     runObserver(observer)
     expect(store[OBSERVERS]).toBeDefined()
-    expect(store[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store[OBSERVERS]?.has(observer)).toBe(true)
   })
 
   test('track 将 store 添加到 observer 的 SIGNALS 集合', () => {
@@ -217,7 +218,7 @@ describe('track', () => {
     })
     runObserver(observer)
     expect(observer[SIGNALS]).toBeDefined()
-    expect(observer[SIGNALS]!.has(store)).toBe(true)
+    expect(observer[SIGNALS]?.has(store)).toBe(true)
   })
 
   test('track 递归追踪父节点', () => {
@@ -226,9 +227,9 @@ describe('track', () => {
       store.a.b()
     })
     runObserver(observer)
-    expect(store[OBSERVERS]!.has(observer)).toBe(true)
-    expect(store.a[OBSERVERS]!.has(observer)).toBe(true)
-    expect(store.a.b[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store[OBSERVERS]?.has(observer)).toBe(true)
+    expect(store.a[OBSERVERS]?.has(observer)).toBe(true)
+    expect(store.a.b[OBSERVERS]?.has(observer)).toBe(true)
   })
 })
 
@@ -248,7 +249,9 @@ describe('trigger', () => {
 
   test('store 无 observer 时 trigger 不做任何操作', () => {
     const store = createStore(1)
-    expect(() => trigger(store)).not.toThrow()
+    expect(() => {
+      trigger(store)
+    }).not.toThrow()
   })
 
   test('多个 observer 可以观察同一个 store', () => {
@@ -280,9 +283,9 @@ describe('cleanObserver', () => {
       store()
     })
     runObserver(observer)
-    expect(store[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store[OBSERVERS]?.has(observer)).toBe(true)
     cleanObserver(observer)
-    expect(store[OBSERVERS]!.has(observer)).toBe(false)
+    expect(store[OBSERVERS]?.has(observer)).toBe(false)
   })
 
   test('clean 清空 observer 的 SIGNALS 集合', () => {
@@ -297,8 +300,12 @@ describe('cleanObserver', () => {
   })
 
   test('clean 处理没有 sources 的 observer', () => {
-    const observer = createObserver(() => {})
-    expect(() => cleanObserver(observer)).not.toThrow()
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(() => {
+      cleanObserver(observer)
+    }).not.toThrow()
   })
 
   test('clean 执行所有 cleanup 函数', () => {
@@ -318,7 +325,9 @@ describe('cleanObserver', () => {
 
   test('clean 清空 observer 的 CLEANUPS', () => {
     const observer = createObserver(() => {
-      onCleanup(() => {})
+      onCleanup(() => {
+        /* empty */
+      })
     })
     runObserver(observer)
     expect(observer[CLEANUPS]).toBeDefined()
@@ -340,12 +349,12 @@ describe('runObserver', () => {
       }
     })
     runObserver(observer)
-    expect(store1[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store1[OBSERVERS]?.has(observer)).toBe(true)
     expect(store2[OBSERVERS]).toBeUndefined()
     useStore1 = false
     runObserver(observer)
-    expect(store1[OBSERVERS]!.has(observer)).toBe(false)
-    expect(store2[OBSERVERS]!.has(observer)).toBe(true)
+    expect(store1[OBSERVERS]?.has(observer)).toBe(false)
+    expect(store2[OBSERVERS]?.has(observer)).toBe(true)
   })
 
   test('正确设置和恢复 ActiveObserver', () => {
@@ -386,7 +395,9 @@ describe('runObserver', () => {
     const observer = createObserver(() => {
       throw new Error('test error')
     })
-    expect(() => runObserver(observer)).toThrow('test error')
+    expect(() => {
+      runObserver(observer)
+    }).toThrow('test error')
     expect(ActiveObserver).toBe(null)
   })
 })
@@ -413,7 +424,7 @@ describe('Observer 与 Store 集成测试', () => {
     })
     runObserver(observer)
     expect(sum).toBe(3)
-    expect(observer[SIGNALS]!.size).toBe(2)
+    expect(observer[SIGNALS]?.size).toBe(2)
     store1(10)
     expect(sum).toBe(12)
     store2(20)
@@ -547,7 +558,7 @@ describe('createComputed', () => {
   test('computed 带初始值', () => {
     const store = createStore(1)
     const doubled = createComputed((prev) => {
-      return store() * 2 + (prev ?? 0)
+      return store() * 2 + prev
     }, 100)
     expect(doubled()).toBe(102)
   })
@@ -569,9 +580,9 @@ describe('createComputed', () => {
   })
 
   test('computed 嵌套属性依赖', () => {
-    const store = createStore({ user: { name: 'test', age: 20 } })
+    const store = createStore({ user: { age: 20, name: 'test' } })
     const info = createComputed(
-      () => `${store.user.name()} is ${store.user.age()}`,
+      () => `${store.user.name()} is ${store.user.age().toFixed()}`,
     )
     expect(info()).toBe('test is 20')
     store.user.age(30)
@@ -764,7 +775,11 @@ describe('onCleanup', () => {
   })
 
   test('onCleanup 在 ActiveObserver 外调用不做任何操作', () => {
-    expect(() => onCleanup(() => {})).not.toThrow()
+    expect(() => {
+      onCleanup(() => {
+        /* empty */
+      })
+    }).not.toThrow()
   })
 
   test('onCleanup 每次执行重新注册', () => {
