@@ -197,7 +197,7 @@ describe('track', () => {
   test('无 ActiveObserver 时 track 不做任何操作', () => {
     const store = createStore(1)
     track(store)
-    expect(store[OBSERVERS]).toBeUndefined()
+    expect(store[OBSERVERS]).toBeNull()
   })
 
   test('track 将 observer 添加到 store 的 OBSERVERS 集合', () => {
@@ -293,9 +293,9 @@ describe('cleanObserver', () => {
       store()
     })
     runObserver(observer)
-    expect(observer[SIGNALS]).toBeDefined()
+    expect(observer[SIGNALS]).not.toBeNull()
     cleanObserver(observer)
-    expect(observer[SIGNALS]).toBeUndefined()
+    expect(observer[SIGNALS]).toBeNull()
   })
 
   test('clean 处理没有 sources 的 observer', () => {
@@ -329,9 +329,9 @@ describe('cleanObserver', () => {
       })
     })
     runObserver(observer)
-    expect(observer.cleanups).toBeDefined()
+    expect(observer.cleanups).not.toBeNull()
     cleanObserver(observer)
-    expect(observer.cleanups).toBeUndefined()
+    expect(observer.cleanups).toBeNull()
   })
 })
 
@@ -349,7 +349,7 @@ describe('runObserver', () => {
     })
     runObserver(observer)
     expect(store1[OBSERVERS]?.has(observer)).toBe(true)
-    expect(store2[OBSERVERS]).toBeUndefined()
+    expect(store2[OBSERVERS]).toBeNull()
     useStore1 = false
     runObserver(observer)
     expect(store1[OBSERVERS]?.has(observer)).toBe(false)

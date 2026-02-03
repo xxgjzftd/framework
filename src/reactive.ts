@@ -268,7 +268,7 @@ export function batch<T>(callback: () => T): T {
   } finally {
     const observers = BatchedObservers
     BatchedObservers = null
-    flushObservers(observers)
+    flushObservers(Array.from(observers))
   }
 }
 
@@ -381,7 +381,9 @@ export function createObserver(callback: VoidFunction): Observer {
  * 在 `batch` 模式下同步。过程中，产生的新 `Observer` 也会被间接递归同步
  * 直至稳定
  */
-export function flushObservers(observers: Iterable<Observer>): void {
+export function flushObservers(observers: Observer[]): void {
+  if (observers.length === 0) return
+
   batch(() => {
     for (const observer of observers) {
       syncObserver(observer)
