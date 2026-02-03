@@ -346,6 +346,15 @@ export function createComputed<V>(
 }
 
 /**
+ * 创建 `Effect`
+ */
+export function createEffect(callback: VoidFunction): Observer {
+  const observer = createObserver(callback)
+  runObserver(observer)
+  return observer
+}
+
+/**
  * 创建 `Observer`
  */
 export function createObserver(callback: VoidFunction): Observer {
