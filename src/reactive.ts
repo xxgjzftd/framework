@@ -12,25 +12,21 @@ export const SIGNALS = Symbol('SIGNALS')
 
 export enum ObserverState {
   /**
-   * 已和观测数据同步
+   * 已同步
    */
   SYNCED,
   /**
-   * 和观测数据不同步
+   * 过时
    */
   STALE,
   /**
-   * 待定
+   * 未解析
    */
   UNRESOLVED,
 }
 
 /**
- * 计算属性
- *
- * - 在被访问时，返回最新值
- * - 在被访问时，才去求值
- * - 在求值时，如果依赖的 Signal 没有改变，则不应该执行 getter ，而是返回缓存的值
+ * 计算属性 (Computed)。惰性求值，结果会被缓存。
  */
 export interface Computed<V> extends Getter<V>, Observer, Signal {}
 
@@ -40,46 +36,31 @@ export type Getter<V> = () => V
 
 export interface Observer {
   /**
-   * 回调函数
-   *
-   * `runObserver` 会调用 `callback`
-   * 然后收集期间访问过的 `Signal`
+   * 副作用函数，用于收集依赖。
    */
   callback: VoidFunction
   /**
-   * 子观察者
-   *
-   * 在 `callback` 中，创建的 `Observer` 会添加到 `children` 中
+   * 嵌套的子观察者。
    */
   children: null | Set<Observer>
   /**
-   * 清理函数
-   *
-   * 通过 `onCleanup` 注册的函数会添加到 `cleanups` 中
-   * 在清理当前 `Observer` 时，会调用 `cleanups` 中的函数
+   * 在下次执行前或销毁时运行的清理函数。
    */
   cleanups: null | VoidFunction[]
   /**
-   * 观测者深度
-   *
-   * 子观测者 `level` 为父观测者 `level` 加一
-   * 用于快速判断一个 `Observer` 是否是另一个 `Observer` 的祖先 `Observer`
+   * 观察者在嵌套树中的深度，用于优化更新。
    */
   level: number
   /**
-   * 父观察者
-   *
-   * 在 `callback` 中，所创建 `Observer` 的 `parent` 为当前 `Observer`
+   * 父观察者。
    */
   parent?: Observer
   /**
-   * 观测的响应式数据
-   *
-   * 在 `callback` 中，访问的 `Signal` 会添加到 `[SIGNALS]` 中
+   * 此观察者依赖的信号 (Signal) 集合。
    */
   [SIGNALS]: null | Set<Signal>
   /**
-   * 观测者状态
+   * 当前状态 (`SYNCED`, `STALE`, `UNRESOLVED`)。
    */
   state: ObserverState
 }
@@ -87,25 +68,20 @@ export interface Observer {
 export type Setter<V> = (value: ((value: V) => V) | V) => void
 
 /**
- * 可观察的信号
+ * 可观察的信号 (Signal)。
  */
 export interface Signal {
   [OBSERVERS]: null | Set<Observer>
 }
 
 /**
- * 响应式数据节点
+ * 响应式数据节点 (StoreNode)。
  *
- * 访问代理数据的 `内部` 属性，相当于访问原始数据的同名属性
- * 访问代理数据的 `非内部` 属性（也就是 `node[VALUE]` 的属性）时，会返回对应的 `StoreNode`
- * 以无参方式调用代理数据时，返回当前节点的值，同时执行 `track(node)`
- * 以有参方式调用代理数据时，写入当前节点的值，同时执行 `trigger(node)`
+ * 作为函数调用以读/写值，作为对象访问以获取嵌套节点。
  */
 export type StoreNode<V> = {
   /**
-   * 当前节点的值
-   *
-   * 根据 `[PATH]` 属性，从 `[ROOT]` 属性中动态获取
+   * 当前节点的值。动态地从根节点 (`ROOT`) 中获取。
    */
   readonly [VALUE]: V
 } & Children<V> &
@@ -118,44 +94,31 @@ type Children<V> = V extends object
   : object
 
 /**
- * 响应式数据节点原始数据
+ * StoreNode 的内部原始数据结构。
  */
 interface StoreNodeRaw<V> extends Signal, VoidFunction {
   /**
-   * 当前节点的子节点
-   *
-   * 缓存已经创建的子节点
+   * 缓存的子节点。
    */
   [CHILDREN]?: Children<V>
 
   /**
-   * 当前节点的父节点
-   *
-   * `track(node)` 会递归触发 `track(node[PARENT])`
+   * 父节点，用于依赖追踪的向上传播。
    */
   readonly [PARENT]?: StoreNode<unknown>
 
   /**
-   * 当前节点在根节点上的路径
-   *
-   * 和 `[ROOT]` 属性配合使用，用于读写当前节点的值
-   * 根节点的 `[PATH]` 属性为空数组
+   * 当前节点在根数据上的访问路径。
    */
   readonly [PATH]: readonly PropertyKey[]
 
   /**
-   * 当前节点的根节点
-   *
-   * 和 `[PATH]` 属性配合使用，用于读写当前节点的值
-   * 所有子节点引用同一个 `[ROOT]` ，同时 `[ROOT]` 属性不可变
-   * 对根节点写入，做的是 `store[ROOT].value = newValue`
-   * 对非根节点写入，做的是 `set(store[ROOT].value, path, newValue)`
-   * 这样可以确保所有子节点永远引用同一个源数据
+   * 所有节点共享的根数据容器。
    */
   readonly [ROOT]: { value: unknown }
 
   /**
-   * 当前原始数据对应的代理数据
+   * 指向 StoreNode 代理对象本身。
    */
   readonly [SELF]: StoreNode<V>
 }
@@ -225,7 +188,7 @@ function createStoreInternal(
   path: PropertyKey[],
   parent?: StoreNode<unknown>,
 ): StoreNode<unknown> {
-  // Proxy 的 apply trap 只对函数目标有效，所以需要用函数作为目标
+  // StoreNode 必须是函数，以便 Proxy 的 apply trap 生效
   // eslint-disable-next-line @typescript-eslint/no-empty-function
   const node: StoreNodeRaw<unknown> = Object.assign(() => {}, {
     [OBSERVERS]: null,
@@ -236,26 +199,23 @@ function createStoreInternal(
     [SELF]: null!,
   })
   const proxy = new Proxy(node, handler) as unknown as StoreNode<unknown>
-  // 初始化 `[SELF]` 属性，因为 `[SELF]` 属性是只读的，所以需要断言来临时绕过只读检查
+  // 回填 [SELF] 属性，指向代理本身
   ;(node as { [SELF]: StoreNode<unknown> })[SELF] = proxy
   return proxy
 }
 
 /**
- * 当前正在运行的 `Observer`
+ * 当前正在执行的观察者。
  */
 export let ActiveObserver: null | Observer = null
 
 /**
- * `batch` 回调执行时收集的待运行 Observer 集合
+ * 在 `batch` 期间收集的待运行观察者。
  */
 export let BatchedObservers: null | Set<Observer> = null
 
 /**
- * 批量执行回调
- *
- * 在 `batch` 模式下，`Observer` 会延迟同步
- * 直至 `batch` 回调执行完毕，才会同步所有 `Observer`
+ * 将多次更新合并为一次，延迟执行观察者直到回调结束。
  */
 export function batch<T>(callback: () => T): T {
   if (BatchedObservers) {
@@ -273,7 +233,7 @@ export function batch<T>(callback: () => T): T {
 }
 
 /**
- * 清理 `Observer`
+ * 清理观察者，断开其与所有信号的连接并执行清理函数。
  */
 export function cleanObserver(observer: Observer): void {
   if (observer.children) {
@@ -301,7 +261,7 @@ export function cleanObserver(observer: Observer): void {
 }
 
 /**
- * 创建计算属性
+ * 创建计算属性 (Computed)。
  */
 export function createComputed<V>(
   getter: ComputedGetter<NoInfer<V> | undefined, V>,
@@ -347,7 +307,7 @@ export function createComputed<V>(
 }
 
 /**
- * 创建 `Effect`
+ * 创建一个副作用 (Effect)，并立即执行。
  */
 export function createEffect(callback: VoidFunction): Observer {
   const observer = createObserver(callback)
@@ -356,7 +316,7 @@ export function createEffect(callback: VoidFunction): Observer {
 }
 
 /**
- * 创建 `Observer`
+ * 创建一个观察者 (Observer)。
  */
 export function createObserver(callback: VoidFunction): Observer {
   const observer: Observer = {
@@ -377,10 +337,7 @@ export function createObserver(callback: VoidFunction): Observer {
 }
 
 /**
- * 同步传入的 `Observer` 集合
- *
- * 在 `batch` 模式下同步。过程中，产生的新 `Observer` 也会被间接递归同步
- * 直至稳定
+ * 在 `batch` 上下文中同步（执行）一批观察者。
  */
 export function flushObservers(observers: Observer[]): void {
   if (observers.length === 0) return
@@ -399,7 +356,7 @@ export function isComputed(
 }
 
 /**
- * 注册清理函数
+ * 注册一个在观察者下次执行前运行的清理函数。
  */
 export function onCleanup(cleanup: VoidFunction): void {
   if (ActiveObserver) {
@@ -408,11 +365,7 @@ export function onCleanup(cleanup: VoidFunction): void {
 }
 
 /**
- * 运行 `Observer`
- *
- * 在运行 `Observer` 之前，会先清理 `Observer`
- * 然后将 `Observer` 设置为 `ActiveObserver`
- * 在运行 `Observer` 之后，会将 `ActiveObserver` 恢复为之前的状态
+ * 执行观察者的回调，并在此期间收集依赖。
  */
 export function runObserver(observer: Observer): void {
   cleanObserver(observer)
@@ -426,39 +379,10 @@ export function runObserver(observer: Observer): void {
 }
 
 /**
- * 将 `Observer` 和观测数据同步
+ * 同步观察者及其依赖。
  *
- * 在 `Observer` 树中，从当前 `Observer` 开始，向上查找状态为 `UNRESOLVED` 或 `STALE` 的 `Observer`
- * 构成 `ancestors` 链。然后，从 `ancestors` 链顶端开始，在解析状态后
- * 执行第一个状态为 `STALE` 的 `Observer`
- * 避免无意义的重复执行
- *
- * 解析状态核心逻辑如下
- * 当 `Observer` 状态为待定值(`UNRESOLVED`)时
- * 需要将其状态解析为确定值(`SYNCED` 或 `STALE`)
- * `Observer` 状态为 `UNRESOLVED`
- * 说明，在观测图(DAG)中，这个 `Observer` 的下游(即它直接或间接观测的 `Signal`)中
- * 存在状态为 `STALE` 的 `Computed`
- * 对于这个 `Observer` 直接观测的 `Computed`
- * 当状态为 `SYNCED` 时 ，我们不关心
- * 当状态为 `UNRESOLVED` 时 ，我们递归确定状态
- * 当状态为 `STALE` 时 ，我们通过 `syncObserver` 对它进行同步
- * 同步过程中，如果值有改变会触发 `trigger` (`Computed` 实现保证)
- * 进而使观测这个 `Computed` 的 `Observer` 状态变为 `STALE` (`trigger` 实现保证)
- *
- * 但是，这里存在一种情况
- * 当一个 `observer` 即是 `computed` 的 `ancestor` , 同时又是这个 `computed` 的观测者时
- * 在 `computed` 状态为 `STALE` ，`observer` 状态为 `UNRESOLVED`
- * 而解析 `observer` 状态需要先同步 `computed` 时
- * 此时，同步 `computed` 又会需要先同步 `observer`
- * 会造成无限循环
- * 我们在这种情况下，同步 `computed` 时
- * 不去使用 `syncObserver` 同步 `computed`
- * 而是直接使用 `runObserver` 来同步
- * 这个计算是必要的
- * 另外，为了最佳性能，我们将这个计算放在最后
- * 也就是说，当 `observer` 观测的其它 `computed` ，在同步时
- * 如果将这个 `observer` 的状态改为 `STALE` ，那么我们就避免了此次 `runObserver`
+ * 向上遍历祖先，从顶层开始向下同步。对于 `UNRESOLVED` 状态的观察者，
+ * 会先递归地同步其依赖项（特别是 `Computed`），以确定自身是否需要重新执行，从而避免不必要的计算。
  */
 export function syncObserver(observer: Observer): void {
   if (observer.state === ObserverState.SYNCED) return
@@ -530,7 +454,7 @@ export function syncObserver(observer: Observer): void {
 }
 
 /**
- * 跟踪信号
+ * 跟踪一个信号。如果存在 `ActiveObserver`，则建立依赖关系。
  */
 export function track(signal: Signal): void {
   if (ActiveObserver) {
@@ -549,29 +473,10 @@ export function track(signal: Signal): void {
 }
 
 /**
- * 触发信号
+ * 触发信号更新。
  *
- * 将直接观测该信号的 `Observer`，置为 `STALE` 状态
- * 将间接观测该信号的 `Observer`，置为 `UNRESOLVED` 状态
- * 将本次触发中被置为 `STALE` 和 `UNRESOLVED` 的普通 `Observer`
- * 放入执行计划(`BatchedObservers` 或 直接 `flushObservers` )中
- *
- * 这是本系统中将 `Observer` 状态
- * 由 `SYNCED` 变为 `UNRESOLVED` 或 `STALE`
- * 也即由 `SYNCED` 变为 非 `SYNCED`
- * 或由 `UNRESOLVED` 变为 `STALE`
- * 的唯一入口
- *
- * `Observer` 状态改变核心逻辑如下
- * 当 `Signal` 的值改变时，直接观测它的 `Observer` 应被设置为 `STALE` 状态
- * 当 `Computed` 的状态改变为 `STALE` 或 `UNRESOLVED` 时，观测它的 `Observer` 应被设置为 `UNRESOLVED` 状态
- *
- * `Computed` 被读取后，其状态应被置为 `SYNCED`
- *
- * 一次响应式数据修改提交完成(`batch` 完成 或 非 `batch` 下修改 `Store`)后
- * 对于涉及到的 `Observer`
- * 普通 `Observer` 的状态应被置为 `SYNCED`
- * `Computed` 的状态，视其是否被读取过，应为 `SYNCED` 或 `UNRESOLVED`
+ * 将直接依赖此信号的观察者标记为 `STALE`，间接依赖的（通过 Computed）标记为 `UNRESOLVED`，
+ * 并调度普通观察者准备执行。
  */
 export function trigger(signal: Signal): void {
   if (signal[OBSERVERS]) {
@@ -622,7 +527,7 @@ export function trigger(signal: Signal): void {
 }
 
 /**
- * 在非响应式上下文中执行回调
+ * 在一个非追踪的上下文中执行函数，期间读取的信号不会成为依赖。
  */
 export function untrack<T>(callback: () => T): T {
   const prevActiveObserver = ActiveObserver
