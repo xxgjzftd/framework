@@ -17,16 +17,16 @@
 
 1.  显式依赖收集
 
-只有在显式调用指定函数如 readStore() 时才收集依赖。
+只有在显式读取时才收集依赖。
 
 例如
 
 ```ts
 const store = createStore({ num: 1, str: 'xx', obj: { foo: 1, bar: 'yy' } })
-effect(() => {
-  console.log(readStore(store.num)) // 会触发依赖收集
+createEffect(() => {
+  console.log(store.num()) // 会触发依赖收集
 })
-effect(() => {
+createEffect(() => {
   console.log(store.num) // 不会触发依赖收集
 })
 ```
@@ -35,10 +35,10 @@ effect(() => {
 比如我们有下面的组件
 
 ```ts
-function Input(props: { value: Store }) {
+function Input(props: { value: StoreNode }) {
   el = document.createElement('input')
-  effect(() => {
-    el.value = readStore(props.value)
+  createEffect(() => {
+    el.value = props.value()
   })
 }
 ```
@@ -58,10 +58,10 @@ Input({ value: store.obj.bar })
 例如
 
 ```ts
-effect(() => {
-  console.log(readStore(store.obj.bar))
+createEffect(() => {
+  console.log(store.obj.bar())
 })
-writeStore(store.obj, { bar: 'new value' }) // 会触发 effect 重新执行
+store.obj({ bar: 'new value' }) // 会触发 effect 重新执行
 ```
 
 3. 细粒度控制
@@ -69,24 +69,36 @@ writeStore(store.obj, { bar: 'new value' }) // 会触发 effect 重新执行
 例如
 
 ```ts
-effect(() => {
-  console.log(readStore(store.num))
+createEffect(() => {
+  console.log(store.num())
 })
-writeStore(store.str, 'yy') // 不会触发 effect 重新执行
+store.str('yy') // 不会触发 effect 重新执行
 ```
 
 这样设计能够保证性能。
 
 4. API 统一
 
-基础类型和复杂类型 的 API 统一
+从基础数据类型和引用数据类型创建响应式数据 的 API 统一
+派生响应式数据和基础响应式数据 的 API 统一
 
 例如
 
 ```ts
+// 创建基础数据类型的响应式数据
 const count = createStore(0)
+// 创建引用数据类型的响应式数据
 const user = createStore({ name: 'xx', age: 18 })
+
+const double = createComputed(() => count() * 2)
+
+// 读取响应式数据
+count()
+user()
+double()
 ```
+
+5. 合理的调度
 
 #### 设计方案
 

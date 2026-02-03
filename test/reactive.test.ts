@@ -3,15 +3,14 @@ import { describe, expect, test, vi } from 'vitest'
 import {
   ActiveObserver,
   batch,
+  BatchedObservers,
   CHILDREN,
   cleanObserver,
-  CLEANUPS,
   createComputed,
   createObserver,
   createStore,
   OBSERVERS,
   onCleanup,
-  PendingObservers,
   runObserver,
   SIGNALS,
   track,
@@ -330,9 +329,9 @@ describe('cleanObserver', () => {
       })
     })
     runObserver(observer)
-    expect(observer[CLEANUPS]).toBeDefined()
+    expect(observer.cleanups).toBeDefined()
     cleanObserver(observer)
-    expect(observer[CLEANUPS]).toBeUndefined()
+    expect(observer.cleanups).toBeUndefined()
   })
 })
 
@@ -654,11 +653,11 @@ describe('batch', () => {
   })
 
   test('batch 内 PendingObservers 被正确设置', () => {
-    expect(PendingObservers).toBe(null)
+    expect(BatchedObservers).toBe(null)
     batch(() => {
-      expect(PendingObservers).not.toBe(null)
+      expect(BatchedObservers).not.toBe(null)
     })
-    expect(PendingObservers).toBe(null)
+    expect(BatchedObservers).toBe(null)
   })
 
   test('batch 内多个 store 更新', () => {
