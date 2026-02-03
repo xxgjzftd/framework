@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 
+import type { Computed, Observer } from '../src/reactive'
+
 import {
   ActiveObserver,
   batch,
@@ -7,12 +9,17 @@ import {
   CHILDREN,
   cleanObserver,
   createComputed,
+  createEffect,
   createObserver,
   createStore,
+  flushObservers,
+  isComputed,
   OBSERVERS,
+  ObserverState,
   onCleanup,
   runObserver,
   SIGNALS,
+  syncObserver,
   track,
   trigger,
   untrack,
@@ -107,7 +114,7 @@ describe('store setter', () => {
   })
 })
 
-describe('proxy 行为', () => {
+describe('store proxy 行为', () => {
   test('惰性创建子节点', () => {
     const data = { x: 10, y: 20 }
     const store = createStore(data)
@@ -133,7 +140,7 @@ describe('proxy 行为', () => {
   })
 })
 
-describe('边界情况', () => {
+describe('store 边界情况', () => {
   test('null 值', () => {
     const store = createStore(null)
     expect(store()).toBe(null)
@@ -488,7 +495,20 @@ describe('createComputed', () => {
     expect(doubled()).toBe(2)
   })
 
-  test('computed 懒计算 - 首次调用才执行', () => {
+  test('computed 依赖未变时，访问时不重新计算', () => {
+    const store = createStore(1)
+    let computeCount = 0
+    const doubled = createComputed(() => {
+      computeCount++
+      return store() * 2
+    })
+    doubled()
+    expect(computeCount).toBe(1)
+    doubled()
+    expect(computeCount).toBe(1)
+  })
+
+  test('computed 依赖变化时不立即重新计算，而是在下一次访问时重新计算', () => {
     const store = createStore(1)
     let computeCount = 0
     const doubled = createComputed(() => {
@@ -496,29 +516,12 @@ describe('createComputed', () => {
       return store() * 2
     })
     expect(computeCount).toBe(0)
-    doubled()
-    expect(computeCount).toBe(1)
-  })
-
-  test('computed 缓存值 - 依赖未变时不重新计算', () => {
-    const store = createStore(1)
-    let computeCount = 0
-    const doubled = createComputed(() => {
-      computeCount++
-      return store() * 2
-    })
-    doubled()
-    expect(computeCount).toBe(1)
-    doubled()
-    expect(computeCount).toBe(1)
-  })
-
-  test('computed 依赖变化时重新计算', () => {
-    const store = createStore(1)
-    const doubled = createComputed(() => store() * 2)
     expect(doubled()).toBe(2)
-    store(5)
-    expect(doubled()).toBe(10)
+    expect(computeCount).toBe(1)
+    store(2)
+    expect(computeCount).toBe(1)
+    expect(doubled()).toBe(4)
+    expect(computeCount).toBe(2)
   })
 
   test('computed 可被 observer 追踪', () => {
@@ -589,19 +592,13 @@ describe('createComputed', () => {
   })
 
   test('computed 循环依赖检测 - 自引用', () => {
-    const computed: ReturnType<typeof createComputed<number>> = createComputed(
-      () => computed() + 1,
-    )
+    const computed: Computed<number> = createComputed(() => computed() + 1)
     expect(() => computed()).toThrow('Circular dependency detected in computed')
   })
 
   test('computed 循环依赖检测 - 间接引用', () => {
-    const a: ReturnType<typeof createComputed<number>> = createComputed(
-      () => b() + 1,
-    )
-    const b: ReturnType<typeof createComputed<number>> = createComputed(
-      () => a() + 1,
-    )
+    const a: Computed<number> = createComputed(() => b() + 1)
+    const b: Computed<number> = createComputed(() => a() + 1)
     expect(() => a()).toThrow('Circular dependency detected in computed')
   })
 })
@@ -793,5 +790,388 @@ describe('onCleanup', () => {
     expect(cleanup).toHaveBeenCalledTimes(1)
     store(3)
     expect(cleanup).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('createEffect', () => {
+  test('创建 effect 并立即执行', () => {
+    const fn = vi.fn()
+    createEffect(fn)
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  test('effect 自动追踪依赖', () => {
+    const store = createStore(1)
+    let value = 0
+    createEffect(() => {
+      value = store()
+    })
+    expect(value).toBe(1)
+    store(10)
+    expect(value).toBe(10)
+  })
+
+  test('effect 响应多个 store 变化', () => {
+    const store1 = createStore(1)
+    const store2 = createStore(2)
+    let sum = 0
+    createEffect(() => {
+      sum = store1() + store2()
+    })
+    expect(sum).toBe(3)
+    store1(10)
+    expect(sum).toBe(12)
+    store2(20)
+    expect(sum).toBe(30)
+  })
+
+  test('effect 返回 observer 对象', () => {
+    const observer = createEffect(() => {
+      /* empty */
+    })
+    expect(observer).toBeDefined()
+    expect(observer.callback).toBeDefined()
+    expect(observer[SIGNALS]).toBeDefined()
+  })
+
+  test('effect 清理函数正常工作', () => {
+    const store = createStore(1)
+    const cleanup = vi.fn()
+    createEffect(() => {
+      onCleanup(cleanup)
+      store()
+    })
+    expect(cleanup).not.toHaveBeenCalled()
+    store(2)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('isComputed', () => {
+  test('识别 computed', () => {
+    const store = createStore(1)
+    const computed = createComputed(() => store() * 2)
+    expect(isComputed(computed)).toBe(true)
+  })
+
+  test('普通 observer 不是 computed', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(isComputed(observer)).toBe(false)
+  })
+
+  test('store 不是 computed', () => {
+    const store = createStore(1)
+    expect(isComputed(store)).toBe(false)
+  })
+})
+
+describe('flushObservers', () => {
+  test('空数组不执行任何操作', () => {
+    expect(() => {
+      flushObservers([])
+    }).not.toThrow()
+  })
+
+  test('同步执行传入的 observers', () => {
+    const store = createStore(1)
+    let value = 0
+    const observer = createObserver(() => {
+      value = store()
+    })
+    flushObservers([observer])
+    expect(value).toBe(1)
+    store(10)
+    expect(value).toBe(10)
+  })
+
+  test('批量同步多个 observers', () => {
+    const store1 = createStore(1)
+    const store2 = createStore(2)
+    let value1 = 0
+    let value2 = 0
+    const observer1 = createObserver(() => {
+      value1 = store1()
+    })
+    const observer2 = createObserver(() => {
+      value2 = store2()
+    })
+
+    flushObservers([observer1, observer2])
+    expect(value1).toBe(1)
+    expect(value2).toBe(2)
+  })
+})
+
+describe('Observer 父子关系', () => {
+  test('嵌套创建 observer 建立父子关系', () => {
+    let childObserver: null | Observer = null
+    const parentObserver = createObserver(() => {
+      childObserver = createObserver(() => {
+        /* empty */
+      })
+    })
+    runObserver(parentObserver)
+    expect(childObserver).not.toBeNull()
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(childObserver!.parent).toBe(parentObserver)
+  })
+
+  test('子 observer 的 level 为父 level 加一', () => {
+    let childObserver: null | Observer = null
+    const parentObserver = createObserver(() => {
+      childObserver = createObserver(() => {
+        /* empty */
+      })
+    })
+    runObserver(parentObserver)
+    expect(parentObserver.level).toBe(0)
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(childObserver!.level).toBe(1)
+  })
+
+  test('父 observer 的 children 包含子 observer', () => {
+    let childObserver: null | Observer = null
+    const parentObserver = createObserver(() => {
+      childObserver = createObserver(() => {
+        /* empty */
+      })
+    })
+    runObserver(parentObserver)
+    expect(parentObserver.children).not.toBeNull()
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(parentObserver.children!.has(childObserver!)).toBe(true)
+  })
+
+  test('清理父 observer 时清理子 observer', () => {
+    const cleanup = vi.fn()
+    let childObserver: null | Observer = null
+    const parentObserver = createObserver(() => {
+      childObserver = createObserver(() => {
+        onCleanup(cleanup)
+      })
+      runObserver(childObserver)
+    })
+    runObserver(parentObserver)
+    expect(cleanup).not.toHaveBeenCalled()
+    cleanObserver(parentObserver)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  test('多层嵌套 observer', () => {
+    let level1: null | Observer = null
+    let level2: null | Observer = null
+    const root = createObserver(() => {
+      level1 = createObserver(() => {
+        level2 = createObserver(() => {
+          /* empty */
+        })
+      })
+      runObserver(level1)
+    })
+    runObserver(root)
+    expect(root.level).toBe(0)
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(level1!.level).toBe(1)
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(level2!.level).toBe(2)
+  })
+})
+
+describe('syncObserver', () => {
+  test('已同步的 observer 不重复执行', () => {
+    const store = createStore(1)
+    let runCount = 0
+    const observer = createObserver(() => {
+      store()
+      runCount++
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+    expect(observer.state).toBe(ObserverState.SYNCED)
+    syncObserver(observer)
+    expect(runCount).toBe(1)
+  })
+
+  test('STALE 状态 observer 执行后变为 SYNCED', () => {
+    const store = createStore(1)
+    const observer = createObserver(() => {
+      store()
+    })
+    syncObserver(observer)
+    expect(observer.state).toBe(ObserverState.SYNCED)
+  })
+})
+
+describe('复杂依赖场景', () => {
+  test('菱形依赖', () => {
+    const source = createStore(1)
+    const left = createComputed(() => source() + 1)
+    const right = createComputed(() => source() + 2)
+    const top = createComputed(() => left() + right())
+    expect(top()).toBe(5)
+    source(10)
+    expect(top()).toBe(23)
+  })
+
+  test('条件依赖切换', () => {
+    const condition = createStore(true)
+    const a = createStore(1)
+    const b = createStore(2)
+    let runCount = 0
+    const observer = createObserver(() => {
+      runCount++
+      if (condition()) {
+        a()
+      } else {
+        b()
+      }
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+
+    a(10)
+    expect(runCount).toBe(2)
+    b(20)
+    expect(runCount).toBe(2)
+
+    condition(false)
+    expect(runCount).toBe(3)
+
+    a(100)
+    expect(runCount).toBe(3)
+    b(200)
+    expect(runCount).toBe(4)
+  })
+
+  test('computed 值相同时不触发下游更新', () => {
+    const store = createStore(5)
+    const clamped = createComputed(() => Math.min(store(), 10))
+    let runCount = 0
+    const observer = createObserver(() => {
+      clamped()
+      runCount++
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+
+    store(3)
+    expect(runCount).toBe(2)
+
+    store(15)
+    expect(runCount).toBe(3)
+    expect(clamped()).toBe(10)
+
+    store(20)
+    expect(runCount).toBe(3)
+    expect(clamped()).toBe(10)
+  })
+
+  test('避免重复执行', () => {
+    const store = createStore(1)
+    let parentRunCount = 0
+    let childRunCount = 0
+    const parentObserver = createObserver(() => {
+      const childObserver = createObserver(() => {
+        // 故意使子 observer 先收集依赖
+        store()
+        childRunCount++
+      })
+      runObserver(childObserver)
+      store()
+      parentRunCount++
+    })
+    runObserver(parentObserver)
+
+    expect(parentRunCount).toBe(1)
+    expect(childRunCount).toBe(1)
+
+    store(2)
+    expect(parentRunCount).toBe(2)
+    // 子 observer 不会先执行一次
+    expect(childRunCount).toBe(2)
+  })
+
+  test('依赖后代 computed', () => {
+    const store = createStore(1)
+    let observerRunCount = 0
+    let computedRunCount = 0
+    const observer = createObserver(() => {
+      const computed = createComputed(() => {
+        computedRunCount++
+        return store() * 2
+      })
+      computed()
+      observerRunCount++
+    })
+    runObserver(observer)
+
+    expect(observerRunCount).toBe(1)
+    expect(computedRunCount).toBe(1)
+
+    store(2)
+    expect(observerRunCount).toBe(2)
+    // 后代 computed 先计算一次，看值有没有改变
+    // 这次计算是无法避免的
+    // 如果值改变了，会触发祖先 observer 重新计算
+    // 祖先 observer 重新计算时，computed 会再次计算
+    expect(computedRunCount).toBe(3)
+  })
+
+  test('依赖非后代 computed', () => {
+    const store = createStore(1)
+    let observerRunCount = 0
+    let computedRunCount = 0
+    const computed = createComputed(() => {
+      computedRunCount++
+      return store() * 2
+    })
+    const observer = createObserver(() => {
+      computed()
+      observerRunCount++
+    })
+    runObserver(observer)
+    expect(observerRunCount).toBe(1)
+    expect(computedRunCount).toBe(1)
+
+    store(2)
+    expect(observerRunCount).toBe(2)
+    // computed 先计算一次，看值有没有改变
+    // 如果值改变了，会触发 observer 重新计算
+    // 这种情况下，computed 不会再次计算
+    expect(computedRunCount).toBe(2)
+  })
+
+  test('依赖后代 computed 和 非后代 computed', () => {
+    const store = createStore(1)
+    let observerRunCount = 0
+    let descendantComputedRunCount = 0
+    let nonDescendantComputedRunCount = 0
+    const nonDescendantComputed = createComputed(() => {
+      nonDescendantComputedRunCount++
+      return store() * 2
+    })
+    const observer = createObserver(() => {
+      const descendantComputed = createComputed(() => {
+        descendantComputedRunCount++
+        return store() * 2
+      })
+      // 故意先收集后代 computed
+      descendantComputed()
+      nonDescendantComputed()
+      observerRunCount++
+    })
+    runObserver(observer)
+
+    expect(observerRunCount).toBe(1)
+    expect(descendantComputedRunCount).toBe(1)
+    expect(nonDescendantComputedRunCount).toBe(1)
+
+    store(2)
+    expect(observerRunCount).toBe(2)
+    // 优先处理非后代 computed，保证最佳性能
+    expect(descendantComputedRunCount).toBe(2)
+    expect(nonDescendantComputedRunCount).toBe(2)
   })
 })

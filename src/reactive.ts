@@ -25,10 +25,6 @@ export enum ObserverState {
   UNRESOLVED,
 }
 
-type Children<V> = V extends object
-  ? { [K in keyof V]-?: StoreNode<V[K]> }
-  : object
-
 /**
  * 计算属性
  *
@@ -36,13 +32,13 @@ type Children<V> = V extends object
  * - 在被访问时，才去求值
  * - 在求值时，如果依赖的 Signal 没有改变，则不应该执行 getter ，而是返回缓存的值
  */
-interface Computed<V> extends Getter<V>, Observer, Signal {}
+export interface Computed<V> extends Getter<V>, Observer, Signal {}
 
-type ComputedGetter<P, N extends P = P> = (prev: P) => N
+export type ComputedGetter<P, N extends P = P> = (prev: P) => N
 
-type Getter<V> = () => V
+export type Getter<V> = () => V
 
-interface Observer {
+export interface Observer {
   /**
    * 回调函数
    *
@@ -88,12 +84,12 @@ interface Observer {
   state: ObserverState
 }
 
-type Setter<V> = (value: ((value: V) => V) | V) => void
+export type Setter<V> = (value: ((value: V) => V) | V) => void
 
 /**
  * 可观察的信号
  */
-interface Signal {
+export interface Signal {
   [OBSERVERS]: null | Set<Observer>
 }
 
@@ -105,7 +101,7 @@ interface Signal {
  * 以无参方式调用代理数据时，返回当前节点的值，同时执行 `track(node)`
  * 以有参方式调用代理数据时，写入当前节点的值，同时执行 `trigger(node)`
  */
-type StoreNode<V> = {
+export type StoreNode<V> = {
   /**
    * 当前节点的值
    *
@@ -116,6 +112,10 @@ type StoreNode<V> = {
   Getter<V> &
   Setter<V> &
   StoreNodeRaw<V>
+
+type Children<V> = V extends object
+  ? { [K in keyof V]-?: StoreNode<V[K]> }
+  : object
 
 /**
  * 响应式数据节点原始数据
@@ -333,6 +333,7 @@ export function createComputed<V>(
       track(computed)
       return value
     },
+    { [OBSERVERS]: null },
     createObserver(() => {
       const prevValue = value
       value = getter(prevValue)
