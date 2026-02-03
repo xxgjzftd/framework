@@ -28,7 +28,7 @@ export enum ObserverState {
 /**
  * 计算属性 (Computed)。惰性求值，结果会被缓存。
  */
-export interface Computed<V> extends Getter<V>, Observer, Signal {}
+export interface Computed<V> extends Observer, Signal<V> {}
 
 export type ComputedGetter<P, N extends P = P> = (prev: P) => N
 
@@ -58,7 +58,7 @@ export interface Observer {
   /**
    * 此观察者依赖的信号 (Signal) 集合。
    */
-  [SIGNALS]: null | Set<Signal>
+  [SIGNALS]: null | Set<Signal<unknown>>
   /**
    * 当前状态 (`SYNCED`, `STALE`, `UNRESOLVED`)。
    */
@@ -70,7 +70,7 @@ export type Setter<V> = (value: ((value: V) => V) | V) => void
 /**
  * 可观察的信号 (Signal)。
  */
-export interface Signal {
+export interface Signal<V> extends Getter<V> {
   [OBSERVERS]: null | Set<Observer>
 }
 
@@ -85,7 +85,6 @@ export type StoreNode<V> = {
    */
   readonly [VALUE]: V
 } & Children<V> &
-  Getter<V> &
   Setter<V> &
   StoreNodeRaw<V>
 
@@ -96,7 +95,7 @@ type Children<V> = V extends object
 /**
  * StoreNode 的内部原始数据结构。
  */
-interface StoreNodeRaw<V> extends Signal, VoidFunction {
+interface StoreNodeRaw<V> extends Signal<V>, VoidFunction {
   /**
    * 缓存的子节点。
    */
@@ -350,7 +349,7 @@ export function flushObservers(observers: Observer[]): void {
 }
 
 export function isComputed(
-  value: Observer | Signal,
+  value: Observer | Signal<unknown>,
 ): value is Computed<unknown> {
   return value instanceof Object && OBSERVERS in value && SIGNALS in value
 }
@@ -456,7 +455,7 @@ export function syncObserver(observer: Observer): void {
 /**
  * 跟踪一个信号。如果存在 `ActiveObserver`，则建立依赖关系。
  */
-export function track(signal: Signal): void {
+export function track(signal: Signal<unknown>): void {
   if (ActiveObserver) {
     const observers = signal[OBSERVERS] ?? (signal[OBSERVERS] = new Set())
     observers.add(ActiveObserver)
@@ -478,7 +477,7 @@ export function track(signal: Signal): void {
  * 将直接依赖此信号的观察者标记为 `STALE`，间接依赖的（通过 Computed）标记为 `UNRESOLVED`，
  * 并调度普通观察者准备执行。
  */
-export function trigger(signal: Signal): void {
+export function trigger(signal: Signal<unknown>): void {
   if (signal[OBSERVERS]) {
     const observers: Observer[] = []
     /**
@@ -497,7 +496,7 @@ export function trigger(signal: Signal): void {
      * 则其状态应为 `SYNCED`，我们不会跳过
      */
     function traverse(
-      signal: Signal,
+      signal: Signal<unknown>,
       state: ObserverState.STALE | ObserverState.UNRESOLVED,
     ) {
       signal[OBSERVERS]?.forEach((observer) => {
