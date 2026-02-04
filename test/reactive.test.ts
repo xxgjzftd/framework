@@ -14,6 +14,8 @@ import {
   createStore,
   flushObservers,
   isComputed,
+  isObserver,
+  isSignal,
   OBSERVERS,
   ObserverState,
   onCleanup,
@@ -847,23 +849,117 @@ describe('createEffect', () => {
   })
 })
 
+describe('isObserver', () => {
+  test('Observer 对象返回 true', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(isObserver(observer)).toBe(true)
+  })
+
+  test('Computed 对象返回 true', () => {
+    const store = createStore(1)
+    const computed = createComputed(() => store() * 2)
+    expect(isObserver(computed)).toBe(true)
+  })
+
+  test('Store 不是 Observer', () => {
+    const store = createStore(1)
+    expect(isObserver(store)).toBe(false)
+  })
+
+  test('普通对象不是 Observer', () => {
+    const obj = { foo: 'bar' }
+    expect(isObserver(obj)).toBe(false)
+  })
+
+  test('null 不是 Observer', () => {
+    expect(isObserver(null)).toBe(false)
+  })
+
+  test('undefined 不是 Observer', () => {
+    expect(isObserver(undefined)).toBe(false)
+  })
+
+  test('普通函数不是 Observer', () => {
+    const fn = () => 'test'
+    expect(isObserver(fn)).toBe(false)
+  })
+})
+
+describe('isSignal', () => {
+  test('Store 是 Signal', () => {
+    const store = createStore(1)
+    expect(isSignal(store)).toBe(true)
+  })
+
+  test('Computed 是 Signal', () => {
+    const store = createStore(1)
+    const computed = createComputed(() => store() * 2)
+    expect(isSignal(computed)).toBe(true)
+  })
+
+  test('Observer 不是 Signal', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(isSignal(observer)).toBe(false)
+  })
+
+  test('普通函数不是 Signal', () => {
+    const fn = () => 'test'
+    expect(isSignal(fn)).toBe(false)
+  })
+
+  test('null 不是 Signal', () => {
+    expect(isSignal(null)).toBe(false)
+  })
+
+  test('undefined 不是 Signal', () => {
+    expect(isSignal(undefined)).toBe(false)
+  })
+
+  test('普通对象不是 Signal', () => {
+    const obj = { foo: 'bar' }
+    expect(isSignal(obj)).toBe(false)
+  })
+})
+
 describe('isComputed', () => {
-  test('识别 computed', () => {
+  test('Computed 对象返回 true', () => {
     const store = createStore(1)
     const computed = createComputed(() => store() * 2)
     expect(isComputed(computed)).toBe(true)
   })
 
-  test('普通 observer 不是 computed', () => {
+  test('普通 Observer 不是 Computed', () => {
     const observer = createObserver(() => {
       /* empty */
     })
     expect(isComputed(observer)).toBe(false)
   })
 
-  test('store 不是 computed', () => {
+  test('Store 不是 Computed', () => {
     const store = createStore(1)
     expect(isComputed(store)).toBe(false)
+  })
+
+  test('普通对象不是 Computed', () => {
+    const obj = { foo: 'bar' }
+    expect(isComputed(obj)).toBe(false)
+  })
+
+  test('null 不是 Computed', () => {
+    expect(isComputed(null)).toBe(false)
+  })
+
+  test('undefined 不是 Computed', () => {
+    expect(isComputed(undefined)).toBe(false)
+  })
+
+  test('普通函数不是 Computed', () => {
+    const fn = () => 'test'
+    expect(isComputed(fn)).toBe(false)
   })
 })
 

@@ -348,10 +348,16 @@ export function flushObservers(observers: Observer[]): void {
   })
 }
 
-export function isComputed(
-  value: Observer | Signal<unknown>,
-): value is Computed<unknown> {
-  return value instanceof Object && OBSERVERS in value && SIGNALS in value
+export function isComputed(value: unknown): value is Computed<unknown> {
+  return isObserver(value) && isSignal(value)
+}
+
+export function isObserver(value: unknown): value is Observer {
+  return value instanceof Object && SIGNALS in value
+}
+
+export function isSignal(value: unknown): value is Signal<unknown> {
+  return value instanceof Function && OBSERVERS in value
 }
 
 /**
