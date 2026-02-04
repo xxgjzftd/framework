@@ -182,16 +182,52 @@ describe('store 边界情况', () => {
 })
 
 describe('createObserver', () => {
-  test('创建 observer', () => {
+  test('创建时不立即执行回调', () => {
     const fn = vi.fn()
     createObserver(fn)
     expect(fn).not.toHaveBeenCalled()
   })
 
-  test('observer 创建时不立即执行', () => {
-    const fn = vi.fn()
-    createObserver(fn)
-    expect(fn).not.toHaveBeenCalled()
+  test('初始状态为 STALE', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(observer.state).toBe(ObserverState.STALE)
+  })
+
+  test('初始 level 为 0', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(observer.level).toBe(0)
+  })
+
+  test('初始无父节点', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(observer.parent).toBeUndefined()
+  })
+
+  test('初始无子节点', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(observer.children).toBeNull()
+  })
+
+  test('初始无依赖信号', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(observer[SIGNALS]).toBeNull()
+  })
+
+  test('初始无清理函数', () => {
+    const observer = createObserver(() => {
+      /* empty */
+    })
+    expect(observer.cleanups).toBeNull()
   })
 
   test('runObserver 执行 observer', () => {
@@ -282,6 +318,56 @@ describe('trigger', () => {
     expect(count1).toBe(2)
     expect(count2).toBe(2)
   })
+
+  test('trigger 将直接依赖 observer 标记为 STALE', () => {
+    const store = createStore(1)
+    const observer = createObserver(() => {
+      store()
+    })
+    runObserver(observer)
+    expect(observer.state).toBe(ObserverState.SYNCED)
+
+    // 使用 batch 阻止立即执行，观察状态变化
+    batch(() => {
+      trigger(store)
+      expect(observer.state).toBe(ObserverState.STALE)
+    })
+  })
+
+  test('trigger 将间接依赖 observer 标记为 UNRESOLVED', () => {
+    const store = createStore(1)
+    const computed = createComputed(() => store() * 2)
+    const observer = createObserver(() => {
+      computed()
+    })
+    runObserver(observer)
+    expect(observer.state).toBe(ObserverState.SYNCED)
+
+    batch(() => {
+      trigger(store)
+      // computed 直接依赖 store，标记为 STALE
+      expect(computed.state).toBe(ObserverState.STALE)
+      // observer 间接依赖 store（通过 computed），标记为 UNRESOLVED
+      expect(observer.state).toBe(ObserverState.UNRESOLVED)
+    })
+  })
+
+  test('trigger 链式传播 UNRESOLVED 状态', () => {
+    const store = createStore(1)
+    const computed1 = createComputed(() => store() * 2)
+    const computed2 = createComputed(() => computed1() + 1)
+    const observer = createObserver(() => {
+      computed2()
+    })
+    runObserver(observer)
+
+    batch(() => {
+      trigger(store)
+      expect(computed1.state).toBe(ObserverState.STALE)
+      expect(computed2.state).toBe(ObserverState.UNRESOLVED)
+      expect(observer.state).toBe(ObserverState.UNRESOLVED)
+    })
+  })
 })
 
 describe('cleanObserver', () => {
@@ -341,6 +427,22 @@ describe('cleanObserver', () => {
     expect(observer.cleanups).not.toBeNull()
     cleanObserver(observer)
     expect(observer.cleanups).toBeNull()
+  })
+
+  test('clean 重置状态为 SYNCED', () => {
+    const store = createStore(1)
+    const observer = createObserver(() => {
+      store()
+    })
+    runObserver(observer)
+
+    // 使用 batch 阻止立即执行，观察状态变化
+    batch(() => {
+      store(2)
+      expect(observer.state).toBe(ObserverState.STALE)
+      cleanObserver(observer)
+      expect(observer.state).toBe(ObserverState.SYNCED)
+    })
   })
 })
 
@@ -677,6 +779,17 @@ describe('batch', () => {
     })
     expect(runCount).toBe(2)
   })
+
+  test('batch 抛出异常时正确恢复 BatchedObservers', () => {
+    expect(BatchedObservers).toBe(null)
+    expect(() => {
+      batch(() => {
+        expect(BatchedObservers).not.toBe(null)
+        throw new Error('test error')
+      })
+    }).toThrow('test error')
+    expect(BatchedObservers).toBe(null)
+  })
 })
 
 describe('untrack', () => {
@@ -732,6 +845,23 @@ describe('untrack', () => {
     expect(runCount).toBe(2)
     store2(20)
     expect(runCount).toBe(2)
+  })
+
+  test('untrack 抛出异常时正确恢复 ActiveObserver', () => {
+    let capturedObserver: unknown = null
+    const observer = createObserver(() => {
+      capturedObserver = ActiveObserver
+      expect(() => {
+        untrack(() => {
+          expect(ActiveObserver).toBe(null)
+          throw new Error('test error')
+        })
+      }).toThrow('test error')
+      expect(ActiveObserver).toBe(observer)
+    })
+    runObserver(observer)
+    expect(capturedObserver).toBe(observer)
+    expect(ActiveObserver).toBe(null)
   })
 })
 
@@ -1097,6 +1227,80 @@ describe('syncObserver', () => {
     })
     syncObserver(observer)
     expect(observer.state).toBe(ObserverState.SYNCED)
+  })
+
+  test('UNRESOLVED 状态 observer 依赖 computed 未变时不重新执行', () => {
+    const store = createStore(15)
+    const clamped = createComputed(() => Math.min(store(), 10))
+    let runCount = 0
+    const observer = createObserver(() => {
+      clamped()
+      runCount++
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+    expect(clamped()).toBe(10)
+
+    // 使用 batch 阻止立即执行
+    batch(() => {
+      // store 从 15 变为 20，但 computed 结果仍为 10，observer 为 UNRESOLVED
+      store(20)
+      expect(observer.state).toBe(ObserverState.UNRESOLVED)
+    })
+    // batch 结束后 syncObserver 被调用
+    // computed 值未变（仍为 10），observer 不应重新执行
+    expect(runCount).toBe(1)
+    expect(clamped()).toBe(10)
+    expect(observer.state).toBe(ObserverState.SYNCED)
+  })
+
+  test('UNRESOLVED 状态 observer 依赖 computed 变化时重新执行', () => {
+    const store = createStore(5)
+    const doubled = createComputed(() => store() * 2)
+    let runCount = 0
+    const observer = createObserver(() => {
+      doubled()
+      runCount++
+    })
+    runObserver(observer)
+    expect(runCount).toBe(1)
+
+    batch(() => {
+      store(10)
+      expect(observer.state).toBe(ObserverState.UNRESOLVED)
+    })
+    // batch 结束后 observer 被执行
+    expect(runCount).toBe(2)
+    expect(observer.state).toBe(ObserverState.SYNCED)
+  })
+
+  test('祖先链同步 - 从顶层开始向下同步', () => {
+    const store = createStore(1)
+    let parentRunCount = 0
+    let childRunCount = 0
+    let childObserver: null | Observer = null
+
+    const parentObserver = createObserver(() => {
+      store()
+      parentRunCount++
+      childObserver = createObserver(() => {
+        store()
+        childRunCount++
+      })
+      runObserver(childObserver)
+    })
+    runObserver(parentObserver)
+    expect(parentRunCount).toBe(1)
+    expect(childRunCount).toBe(1)
+
+    batch(() => {
+      store(2)
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+      expect(childObserver!.state).toBe(ObserverState.STALE)
+    })
+    // batch 结束后，同步子 observer 时会先同步父 observer
+    expect(parentRunCount).toBe(2)
+    expect(childRunCount).toBe(2)
   })
 })
 
