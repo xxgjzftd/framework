@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 
@@ -11,4 +12,5 @@ export default defineConfig({
       '/v3/api-docs': 'http://localhost:28930/',
     },
   },
+  test: { environment: 'happy-dom' },
 })
