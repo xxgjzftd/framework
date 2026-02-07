@@ -39,8 +39,7 @@ export function normalizeRenderable(renderable: Renderable): Node[] {
     let current: Node[] = []
     createEffect(() => {
       const next = normalizeRenderable(renderable())
-      patch(current, next)
-      current = next
+      current = patch(current, next)
     })
     return current
   }
@@ -51,14 +50,19 @@ export function normalizeRenderable(renderable: Renderable): Node[] {
 
 export function render(renderable: Renderable, container: ParentNode) {
   const nodes = normalizeRenderable(renderable)
-  patch(Array.from(container.childNodes), nodes)
+  const current = Array.from(container.childNodes)
+  if (!current.length) {
+    container.append(...nodes)
+  } else {
+    patch(current, nodes)
+  }
 }
 
-function patch(current: Node[], next: Node[]) {
-  if (!current.length) return
+function patch(current: Node[], next: Node[]): Node[] {
+  if (!current.length) return next
 
   const parent = current[0].parentNode
-  if (!parent) return
+  if (!parent) return next
 
   const anchor = current[current.length - 1].nextSibling
   const pool = new Set(current) // 可复用节点池
@@ -101,18 +105,20 @@ function patch(current: Node[], next: Node[]) {
 
   // 阶段2：移除未使用的节点
   for (const node of pool) {
-    node.remove()
+    parent.removeChild(node)
   }
 
   // 阶段3：调整位置，倒序遍历以最小化移动
   let after: Node | null = anchor
   for (let i = result.length - 1; i >= 0; i--) {
     const node = result[i]
-    if (node.nextSibling !== after) {
+    if (node.parentNode !== parent || node.nextSibling !== after) {
       parent.insertBefore(node, after)
     }
     after = node
   }
+
+  return result
 }
 
 function reuse(old: Node, node: Node): boolean {
