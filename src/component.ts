@@ -1,4 +1,4 @@
-import { createEffect, isSignal, onCleanup, type Signal } from './reactive'
+import { createEffect, isSignal, type Signal } from './reactive'
 
 export type Component<P extends object> = RenderFactory<P[]>
 
@@ -20,7 +20,7 @@ export type RenderFactory<Args extends unknown[] = unknown[]> = (
 
 export function normalizeRenderable(renderable: Renderable): Node[] {
   if (renderable == null || typeof renderable === 'boolean') {
-    return []
+    return [document.createComment('')]
   }
 
   if (typeof renderable === 'string' || typeof renderable === 'number') {
@@ -36,16 +36,101 @@ export function normalizeRenderable(renderable: Renderable): Node[] {
   }
 
   if (isSignal(renderable)) {
-    let nodes: Node[] = []
+    let current: Node[] = []
     createEffect(() => {
-      onCleanup(() => {
-        nodes.forEach((node) => node.parentNode?.removeChild(node))
-      })
-      nodes = normalizeRenderable(renderable())
+      const next = normalizeRenderable(renderable())
+      patch(current, next)
+      current = next
     })
-    return nodes
+    return current
   }
 
   console.warn('Invalid renderable: ', renderable)
   return []
+}
+
+export function render(renderable: Renderable, container: ParentNode) {
+  const nodes = normalizeRenderable(renderable)
+  patch(Array.from(container.childNodes), nodes)
+}
+
+function patch(current: Node[], next: Node[]) {
+  if (!current.length) return
+
+  const parent = current[0].parentNode
+  if (!parent) return
+
+  const anchor = current[current.length - 1].nextSibling
+  const pool = new Set(current) // 可复用节点池
+  const result: Node[] = []
+
+  // 阶段1：构建结果列表，最大化复用
+  for (let i = 0; i < next.length; i++) {
+    const node = next[i]
+
+    // 相同引用，直接复用
+    if (pool.has(node)) {
+      result.push(node)
+      pool.delete(node)
+      continue
+    }
+
+    // 优先同位置匹配
+    if (i < current.length && pool.has(current[i]) && reuse(current[i], node)) {
+      result.push(current[i])
+      pool.delete(current[i])
+      continue
+    }
+
+    // 从剩余节点中查找可复用的
+    let found = false
+    for (const old of pool) {
+      if (reuse(old, node)) {
+        result.push(old)
+        pool.delete(old)
+        found = true
+        break
+      }
+    }
+
+    // 使用新节点
+    if (!found) {
+      result.push(node)
+    }
+  }
+
+  // 阶段2：移除未使用的节点
+  for (const node of pool) {
+    node.remove()
+  }
+
+  // 阶段3：调整位置，倒序遍历以最小化移动
+  let after: Node | null = anchor
+  for (let i = result.length - 1; i >= 0; i--) {
+    const node = result[i]
+    if (node.nextSibling !== after) {
+      parent.insertBefore(node, after)
+    }
+    after = node
+  }
+}
+
+function reuse(old: Node, node: Node): boolean {
+  // 注释节点：都是占位符，直接复用
+  if (
+    old.nodeType === Node.COMMENT_NODE &&
+    node.nodeType === Node.COMMENT_NODE
+  ) {
+    return true
+  }
+
+  // 文本节点：更新内容后复用
+  if (old.nodeType === Node.TEXT_NODE && node.nodeType === Node.TEXT_NODE) {
+    if (old.textContent !== node.textContent) {
+      old.textContent = node.textContent
+    }
+    return true
+  }
+
+  return false
 }
