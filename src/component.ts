@@ -18,6 +18,10 @@ export type RenderFactory<Args extends unknown[] = unknown[]> = (
   ...args: Args
 ) => Renderable
 
+export type WithSignal<T> = {
+  [K in keyof T]: T[K] extends Renderable ? Signal<T[K]> | T[K] : T[K]
+}
+
 export function normalizeRenderable(renderable: Renderable): Node[] {
   if (renderable == null || typeof renderable === 'boolean') {
     return [document.createComment('')]
@@ -32,7 +36,11 @@ export function normalizeRenderable(renderable: Renderable): Node[] {
   }
 
   if (Array.isArray(renderable)) {
-    return renderable.flatMap(normalizeRenderable)
+    const result = renderable.flatMap(normalizeRenderable)
+    if (!result.length) {
+      result.push(document.createComment(''))
+    }
+    return result
   }
 
   if (isSignal(renderable)) {
@@ -45,7 +53,7 @@ export function normalizeRenderable(renderable: Renderable): Node[] {
   }
 
   console.warn('Invalid renderable: ', renderable)
-  return []
+  return [document.createComment('')]
 }
 
 export function render(renderable: Renderable, container: ParentNode) {
