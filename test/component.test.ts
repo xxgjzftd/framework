@@ -1,56 +1,53 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import { insert, mount } from '../src/component'
+import { normalizeRenderable, render } from '../src/component'
 import { createStore } from '../src/reactive'
 
-describe('mount', () => {
+describe('normalizeRenderable', () => {
   describe('处理空值', () => {
-    test('null 返回空数组', () => {
-      const container = document.createElement('div')
-      const result = mount(null, container, null)
-      expect(result).toHaveLength(0)
+    test('null 返回注释节点（占位符）', () => {
+      const result = normalizeRenderable(null)
+      expect(result).toHaveLength(1)
+      expect(result[0].nodeType).toBe(Node.COMMENT_NODE)
     })
 
-    test('undefined 返回空数组', () => {
-      const container = document.createElement('div')
-      const result = mount(undefined, container, null)
-      expect(result).toHaveLength(0)
+    test('undefined 返回注释节点（占位符）', () => {
+      const result = normalizeRenderable(undefined)
+      expect(result).toHaveLength(1)
+      expect(result[0].nodeType).toBe(Node.COMMENT_NODE)
     })
   })
 
   describe('处理布尔值', () => {
-    test('false 返回空数组', () => {
-      const container = document.createElement('div')
-      const result = mount(false, container, null)
-      expect(result).toHaveLength(0)
+    test('false 返回注释节点（占位符）', () => {
+      const result = normalizeRenderable(false)
+      expect(result).toHaveLength(1)
+      expect(result[0].nodeType).toBe(Node.COMMENT_NODE)
     })
 
-    test('true 返回空数组', () => {
-      const container = document.createElement('div')
-      const result = mount(true, container, null)
-      expect(result).toHaveLength(0)
+    test('true 返回注释节点（占位符）', () => {
+      const result = normalizeRenderable(true)
+      expect(result).toHaveLength(1)
+      expect(result[0].nodeType).toBe(Node.COMMENT_NODE)
     })
   })
 
   describe('处理字符串', () => {
     test('普通字符串转换为文本节点', () => {
-      const container = document.createElement('div')
-      const result = mount('hello', container, null)
+      const result = normalizeRenderable('hello')
       expect(result).toHaveLength(1)
       expect(result[0]).toBeInstanceOf(Text)
       expect(result[0].textContent).toBe('hello')
     })
 
     test('空字符串转换为文本节点', () => {
-      const container = document.createElement('div')
-      const result = mount('', container, null)
+      const result = normalizeRenderable('')
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('')
     })
 
     test('包含特殊字符的字符串', () => {
-      const container = document.createElement('div')
-      const result = mount('<div>test</div>', container, null)
+      const result = normalizeRenderable('<div>test</div>')
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('<div>test</div>')
     })
@@ -58,29 +55,25 @@ describe('mount', () => {
 
   describe('处理数字', () => {
     test('整数转换为文本节点', () => {
-      const container = document.createElement('div')
-      const result = mount(42, container, null)
+      const result = normalizeRenderable(42)
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('42')
     })
 
     test('小数转换为文本节点', () => {
-      const container = document.createElement('div')
-      const result = mount(3.14, container, null)
+      const result = normalizeRenderable(3.14)
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('3.14')
     })
 
     test('零转换为文本节点', () => {
-      const container = document.createElement('div')
-      const result = mount(0, container, null)
+      const result = normalizeRenderable(0)
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('0')
     })
 
     test('负数转换为文本节点', () => {
-      const container = document.createElement('div')
-      const result = mount(-100, container, null)
+      const result = normalizeRenderable(-100)
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('-100')
     })
@@ -88,17 +81,15 @@ describe('mount', () => {
 
   describe('处理 Node', () => {
     test('元素节点直接返回', () => {
-      const container = document.createElement('div')
       const node = document.createElement('div')
-      const result = mount(node, container, null)
+      const result = normalizeRenderable(node)
       expect(result).toHaveLength(1)
       expect(result[0]).toBe(node)
     })
 
     test('文本节点直接返回', () => {
-      const container = document.createElement('div')
       const textNode = document.createTextNode('test')
-      const result = mount(textNode, container, null)
+      const result = normalizeRenderable(textNode)
       expect(result).toHaveLength(1)
       expect(result[0]).toBe(textNode)
     })
@@ -106,14 +97,12 @@ describe('mount', () => {
 
   describe('处理数组', () => {
     test('空数组返回空数组', () => {
-      const container = document.createElement('div')
-      const result = mount([], container, null)
+      const result = normalizeRenderable([])
       expect(result).toEqual([])
     })
 
     test('字符串数组转换为多个文本节点', () => {
-      const container = document.createElement('div')
-      const result = mount(['a', 'b', 'c'], container, null)
+      const result = normalizeRenderable(['a', 'b', 'c'])
       expect(result).toHaveLength(3)
       expect(result[0].textContent).toBe('a')
       expect(result[1].textContent).toBe('b')
@@ -121,9 +110,8 @@ describe('mount', () => {
     })
 
     test('混合类型数组', () => {
-      const container = document.createElement('div')
       const node = document.createElement('span')
-      const result = mount(['text', 123, node], container, null)
+      const result = normalizeRenderable(['text', 123, node])
       expect(result).toHaveLength(3)
       expect(result[0].textContent).toBe('text')
       expect(result[1].textContent).toBe('123')
@@ -131,52 +119,49 @@ describe('mount', () => {
     })
 
     test('嵌套数组扁平化', () => {
-      const container = document.createElement('div')
-      const result = mount([['a', 'b'], ['c']], container, null)
+      const result = normalizeRenderable([['a', 'b'], ['c']])
       expect(result).toHaveLength(3)
       expect(result[0].textContent).toBe('a')
       expect(result[1].textContent).toBe('b')
       expect(result[2].textContent).toBe('c')
     })
 
-    test('数组中 null/undefined/boolean 不产生节点', () => {
-      const container = document.createElement('div')
-      const result = mount(['a', null, 'b', undefined, true], container, null)
-      expect(result).toHaveLength(2)
+    test('数组中 null/undefined/boolean 转为注释节点', () => {
+      const result = normalizeRenderable(['a', null, 'b', undefined, true])
+      expect(result).toHaveLength(5)
       expect(result[0].textContent).toBe('a')
-      expect(result[1].textContent).toBe('b')
+      expect(result[1].nodeType).toBe(Node.COMMENT_NODE)
+      expect(result[2].textContent).toBe('b')
+      expect(result[3].nodeType).toBe(Node.COMMENT_NODE)
+      expect(result[4].nodeType).toBe(Node.COMMENT_NODE)
     })
   })
 
   describe('处理 Signal', () => {
     test('Signal 初始值被正确解析', () => {
-      const container = document.createElement('div')
       const store = createStore('hello')
-      const result = mount(store, container, null)
+      const result = normalizeRenderable(store)
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('hello')
     })
 
     test('Signal 包含数字', () => {
-      const container = document.createElement('div')
       const store = createStore(42)
-      const result = mount(store, container, null)
+      const result = normalizeRenderable(store)
       expect(result).toHaveLength(1)
       expect(result[0].textContent).toBe('42')
     })
 
-    test('Signal 包含 null 返回注释节点（占位符）', () => {
-      const container = document.createElement('div')
+    test('Signal 包含 null 返回注释节点', () => {
       const store = createStore(null)
-      const result = mount(store, container, null)
+      const result = normalizeRenderable(store)
       expect(result).toHaveLength(1)
       expect(result[0].nodeType).toBe(Node.COMMENT_NODE)
     })
 
     test('Signal 包含数组', () => {
-      const container = document.createElement('div')
       const store = createStore(['a', 'b'])
-      const result = mount(store, container, null)
+      const result = normalizeRenderable(store)
       expect(result).toHaveLength(2)
       expect(result[0].textContent).toBe('a')
       expect(result[1].textContent).toBe('b')
@@ -185,12 +170,11 @@ describe('mount', () => {
 
   describe('边界情况', () => {
     test('无效类型输出警告并返回空数组', () => {
-      const container = document.createElement('div')
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {
         /* empty */
       })
       // @ts-expect-error 测试传入无效对象类型的行为
-      const result = mount({ invalid: 'object' }, container, null)
+      const result = normalizeRenderable({ invalid: 'object' })
       expect(result).toEqual([])
       expect(warnSpy).toHaveBeenCalledWith('Invalid renderable: ', {
         invalid: 'object',
@@ -199,13 +183,12 @@ describe('mount', () => {
     })
 
     test('Symbol 类型输出警告并返回空数组', () => {
-      const container = document.createElement('div')
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {
         /* empty */
       })
       const sym = Symbol('test')
       // @ts-expect-error 测试传入 Symbol 类型的行为
-      const result = mount(sym, container, null)
+      const result = normalizeRenderable(sym)
       expect(result).toEqual([])
       expect(warnSpy).toHaveBeenCalled()
       warnSpy.mockRestore()
@@ -213,17 +196,25 @@ describe('mount', () => {
   })
 })
 
-describe('insert', () => {
+describe('render', () => {
   test('渲染字符串到空容器', () => {
     const container = document.createElement('div')
-    insert('hello', container)
+    render('hello', container)
     expect(container.childNodes).toHaveLength(1)
     expect(container.textContent).toBe('hello')
   })
 
+  test('渲染替换已有内容', () => {
+    const container = document.createElement('div')
+    container.innerHTML = '<span>old</span>'
+    render('new', container)
+    expect(container.childNodes).toHaveLength(1)
+    expect(container.textContent).toBe('new')
+  })
+
   test('渲染数组', () => {
     const container = document.createElement('div')
-    insert(['a', 'b', 'c'], container)
+    render(['a', 'b', 'c'], container)
     expect(container.childNodes).toHaveLength(3)
     expect(container.textContent).toBe('abc')
   })
@@ -232,15 +223,16 @@ describe('insert', () => {
     const container = document.createElement('div')
     const span = document.createElement('span')
     span.textContent = 'test'
-    insert(span, container)
+    render(span, container)
     expect(container.childNodes).toHaveLength(1)
     expect(container.firstChild).toBe(span)
   })
 
-  test('渲染 null 不产生节点', () => {
+  test('渲染 null 产生注释占位符', () => {
     const container = document.createElement('div')
-    insert(null, container)
-    expect(container.childNodes).toHaveLength(0)
+    render(null, container)
+    expect(container.childNodes).toHaveLength(1)
+    expect(container.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
   })
 })
 
@@ -249,7 +241,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('文本内容更新时复用节点', () => {
       const container = document.createElement('div')
       const store = createStore('hello')
-      insert(store, container)
+      render(store, container)
 
       const originalNode = container.firstChild
       expect(originalNode?.textContent).toBe('hello')
@@ -262,7 +254,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('多次更新持续复用同一节点', () => {
       const container = document.createElement('div')
       const store = createStore('a')
-      insert(store, container)
+      render(store, container)
 
       const originalNode = container.firstChild
       store('b')
@@ -277,7 +269,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('null 切换为 undefined 复用注释节点', () => {
       const container = document.createElement('div')
       const store = createStore<null | undefined>(null)
-      insert(store, container)
+      render(store, container)
 
       const originalNode = container.firstChild
       expect(originalNode?.nodeType).toBe(Node.COMMENT_NODE)
@@ -289,7 +281,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('false 切换为 true 复用注释节点', () => {
       const container = document.createElement('div')
       const store = createStore<boolean>(false)
-      insert(store, container)
+      render(store, container)
 
       const originalNode = container.firstChild
       store(true)
@@ -301,7 +293,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('文本切换为 null（注释节点替换）', () => {
       const container = document.createElement('div')
       const store = createStore<null | string>('hello')
-      insert(store, container)
+      render(store, container)
 
       expect(container.firstChild?.nodeType).toBe(Node.TEXT_NODE)
       store(null)
@@ -311,7 +303,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('null 切换为文本', () => {
       const container = document.createElement('div')
       const store = createStore<null | string>(null)
-      insert(store, container)
+      render(store, container)
 
       expect(container.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
       store('hello')
@@ -322,7 +314,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('数字切换为字符串复用文本节点', () => {
       const container = document.createElement('div')
       const store = createStore<number | string>(42)
-      insert(store, container)
+      render(store, container)
 
       const originalNode = container.firstChild
       store('text')
@@ -335,7 +327,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('列表项内容更新', () => {
       const container = document.createElement('div')
       const store = createStore(['a', 'b', 'c'])
-      insert(store, container)
+      render(store, container)
 
       const nodes = Array.from(container.childNodes)
       expect(nodes).toHaveLength(3)
@@ -352,7 +344,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('列表长度增加', () => {
       const container = document.createElement('div')
       const store = createStore(['a', 'b'])
-      insert(store, container)
+      render(store, container)
 
       store(['a', 'b', 'c', 'd'])
       expect(container.childNodes).toHaveLength(4)
@@ -362,7 +354,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('列表长度减少', () => {
       const container = document.createElement('div')
       const store = createStore(['a', 'b', 'c', 'd'])
-      insert(store, container)
+      render(store, container)
 
       store(['a', 'b'])
       expect(container.childNodes).toHaveLength(2)
@@ -372,7 +364,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('列表完全替换', () => {
       const container = document.createElement('div')
       const store = createStore(['a', 'b'])
-      insert(store, container)
+      render(store, container)
 
       store(['x', 'y', 'z'])
       expect(container.childNodes).toHaveLength(3)
@@ -389,7 +381,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
       span2.textContent = '2'
 
       const store = createStore<Node[]>([span1, span2])
-      insert(store, container)
+      render(store, container)
 
       expect(container.childNodes[0]).toBe(span1)
       expect(container.childNodes[1]).toBe(span2)
@@ -410,7 +402,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
       span3.textContent = '3'
 
       const store = createStore<Node[]>([span1, span2])
-      insert(store, container)
+      render(store, container)
 
       store([span1, span3])
       expect(container.childNodes[0]).toBe(span1)
@@ -425,7 +417,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
       span.textContent = 'span'
 
       const store = createStore<(Node | string)[]>(['text', span])
-      insert(store, container)
+      render(store, container)
 
       expect(container.textContent).toBe('textspan')
 
@@ -437,7 +429,7 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
     test('条件渲染：显示/隐藏切换', () => {
       const container = document.createElement('div')
       const store = createStore<null | string>('visible')
-      insert(store, container)
+      render(store, container)
 
       expect(container.textContent).toBe('visible')
 
@@ -459,8 +451,8 @@ describe('patch (通过 Signal 响应式更新测试)', () => {
 
       const store = createStore('middle')
       // 手动在 before 和 after 之间插入 signal 节点
-      const nodes = mount(store, container, after)
-      expect(nodes).toHaveLength(1)
+      const nodes = normalizeRenderable(store)
+      container.insertBefore(nodes[0], after)
 
       expect(container.textContent).toBe('before-middle-after')
 
