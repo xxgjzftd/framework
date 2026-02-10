@@ -110,14 +110,14 @@ describe('insert', () => {
     test('插入基础信号', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.textContent).toBe('hello')
     })
 
     test('信号更新时 DOM 同步变化', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.textContent).toBe('hello')
 
       store('world')
@@ -127,7 +127,7 @@ describe('insert', () => {
     test('信号从有值变为空值', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>('hello')
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.textContent).toBe('hello')
 
       store(null)
@@ -138,7 +138,7 @@ describe('insert', () => {
     test('初始值为 null 的信号产生注释占位符', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>(null)
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.childNodes.length).toBe(1)
       expect(parent.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
     })
@@ -146,7 +146,7 @@ describe('insert', () => {
     test('初始 null 信号更新为字符串', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>(null)
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
 
       store('visible')
@@ -156,7 +156,7 @@ describe('insert', () => {
     test('信号多次更新', () => {
       const parent = document.createElement('div')
       const store = createStore('a')
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.textContent).toBe('a')
 
       store('b')
@@ -169,7 +169,7 @@ describe('insert', () => {
     test('信号返回数组', () => {
       const parent = document.createElement('div')
       const store = createStore<string[]>(['a', 'b'])
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(collect(parent)).toEqual(['a', 'b'])
 
       store(['c', 'd', 'e'])
@@ -179,7 +179,7 @@ describe('insert', () => {
     test('信号在数组中', () => {
       const parent = document.createElement('div')
       const store = createStore('dynamic')
-      insert(['static', store as unknown as Renderable], parent)
+      insert(['static', store], parent)
       expect(collect(parent)).toEqual(['static', 'dynamic'])
 
       store('updated')
@@ -191,7 +191,7 @@ describe('insert', () => {
     test('文本更新时复用节点', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       const node = parent.firstChild
       expect(node?.nodeType).toBe(Node.TEXT_NODE)
 
@@ -204,7 +204,7 @@ describe('insert', () => {
     test('数字与字符串间切换复用文本节点', () => {
       const parent = document.createElement('div')
       const store = createStore<number | string>(42)
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       const node = parent.firstChild
 
       store('text')
@@ -217,7 +217,7 @@ describe('insert', () => {
     test('null 之间切换复用注释节点', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>(null)
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       const comment = parent.firstChild
       expect(comment?.nodeType).toBe(Node.COMMENT_NODE)
 
@@ -235,7 +235,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
       const computed = createComputed(() => `[${store()}]`)
-      insert(computed as unknown as Renderable, parent)
+      insert(computed, parent)
       expect(parent.textContent).toBe('[hello]')
 
       store('world')
@@ -248,7 +248,7 @@ describe('insert', () => {
       const computed = createComputed<Renderable>(() =>
         store() ? ['yes'] : ['no'],
       )
-      insert(computed as unknown as Renderable, parent)
+      insert(computed, parent)
       expect(parent.textContent).toBe('yes')
 
       store(false)
@@ -263,13 +263,13 @@ describe('insert', () => {
 
       const computed = createComputed<Renderable>(() => {
         if (cond()) {
-          return ['name: ', name as unknown as Renderable]
+          return ['name: ', name]
         } else {
-          return ['age: ', age as unknown as Renderable]
+          return ['age: ', age]
         }
       })
 
-      insert(computed as unknown as Renderable, parent)
+      insert(computed, parent)
       expect(parent.textContent).toBe('name: Alice')
 
       name('Bob')
@@ -289,10 +289,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const a = createStore('A')
       const b = createStore('B')
-      insert(
-        [a as unknown as Renderable, '-', b as unknown as Renderable],
-        parent,
-      )
+      insert([a, '-', b], parent)
       expect(parent.textContent).toBe('A-B')
 
       a('X')
@@ -309,13 +306,13 @@ describe('insert', () => {
 
       const computed = createComputed<Renderable>(() => {
         if (cond()) {
-          return ['name: ', store.name as unknown as Renderable]
+          return ['name: ', store.name]
         } else {
-          return ['age: ', store.age as unknown as Renderable]
+          return ['age: ', store.age]
         }
       })
 
-      insert(computed as unknown as Renderable, parent)
+      insert(computed, parent)
       expect(parent.textContent).toBe('name: Alice')
 
       // 内层信号更新
@@ -334,7 +331,7 @@ describe('insert', () => {
     test('信号值从数组变为单值', () => {
       const parent = document.createElement('div')
       const store = createStore<string | string[]>(['a', 'b', 'c'])
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(collect(parent)).toEqual(['a', 'b', 'c'])
 
       store('only')
@@ -344,7 +341,7 @@ describe('insert', () => {
     test('信号值从单值变为数组', () => {
       const parent = document.createElement('div')
       const store = createStore<string | string[]>('only')
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.textContent).toBe('only')
 
       store(['a', 'b', 'c'])
@@ -357,7 +354,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const span = document.createElement('span')
       const store = createStore<(Node | string)[]>([span, 'text'])
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.firstChild).toBe(span)
 
       // span 引用不变，只更新文本
@@ -371,7 +368,7 @@ describe('insert', () => {
       const a = document.createElement('a')
       const b = document.createElement('b')
       const store = createStore<Node[]>([a, b])
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.childNodes[0]).toBe(a)
       expect(parent.childNodes[1]).toBe(b)
 
@@ -389,7 +386,7 @@ describe('insert', () => {
       const computed = createComputed<Renderable>(
         () => `${String(store.x())},${String(store.y())}`,
       )
-      insert(computed as unknown as Renderable, parent)
+      insert(computed, parent)
       expect(parent.textContent).toBe('1,2')
 
       batch(() => {
@@ -424,7 +421,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       parent.appendChild(document.createTextNode('existing'))
       const store = createStore('new')
-      insert(store as unknown as Renderable, parent)
+      insert(store, parent)
       expect(parent.childNodes.length).toBe(2)
       expect(parent.childNodes[0].textContent).toBe('existing')
       expect(parent.childNodes[1].textContent).toBe('new')
@@ -434,8 +431,8 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const a = createStore('A')
       const b = createStore('B')
-      insert(a as unknown as Renderable, parent)
-      insert(b as unknown as Renderable, parent)
+      insert(a, parent)
+      insert(b, parent)
       expect(parent.textContent).toBe('AB')
 
       a('X')
