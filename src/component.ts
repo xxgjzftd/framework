@@ -1,8 +1,4 @@
-import { createEffect, isSignal, type Signal } from './reactive'
-
-export type Component<P extends object> = RenderFactory<P[]>
-
-export type ParentProps<P extends object> = P & { children?: Renderable }
+import { createEffect, isSignal, type Signal, untrack } from './reactive'
 
 export type Renderable =
   | boolean
@@ -14,66 +10,60 @@ export type Renderable =
   | string
   | undefined
 
-export type RenderFactory<Args extends unknown[] = unknown[]> = (
-  ...args: Args
-) => Renderable
-
-export type WithSignal<T> = {
-  [K in keyof T]: T[K] extends Renderable ? Signal<T[K]> | T[K] : T[K]
+interface ResolveResult {
+  nodes: Node[]
+  /**
+   * 待建立 effect 的 signal 和对应节点元组列表
+   * Node[] 一定不为空，由 resolve 函数保证
+   */
+  pending: [Signal<Renderable>, Node[]][]
 }
 
-export function normalizeRenderable(renderable: Renderable): Node[] {
-  if (renderable == null || typeof renderable === 'boolean') {
-    return [document.createComment('')]
+/**
+ * 将 Renderable 插入到指定父节点和锚点位置
+ * 对于信号，创建初始节点并设置响应式更新
+ */
+export function insert(
+  renderable: Renderable,
+  parent: ParentNode,
+  anchor: Node | null = null,
+) {
+  const result = resolve(renderable)
+  for (const node of result.nodes) {
+    parent.insertBefore(node, anchor)
   }
 
-  if (typeof renderable === 'string' || typeof renderable === 'number') {
-    return [document.createTextNode(String(renderable))]
+  for (const [signal, nodes] of result.pending) {
+    active(signal, nodes)
   }
+}
 
-  if (renderable instanceof Node) {
-    return [renderable]
-  }
+function active(signal: Signal<Renderable>, nodes: Node[]) {
+  let initial = true
+  createEffect(() => {
+    const value = signal()
 
-  if (Array.isArray(renderable)) {
-    const result = renderable.flatMap(normalizeRenderable)
-    if (!result.length) {
-      result.push(document.createComment(''))
+    if (initial) {
+      initial = false
+    } else {
+      const result = resolve(value)
+      nodes = patch(nodes, result.nodes)
+      for (const [signal, nodes] of result.pending) {
+        active(signal, nodes)
+      }
     }
-    return result
-  }
-
-  if (isSignal(renderable)) {
-    let current: Node[] = []
-    createEffect(() => {
-      const next = normalizeRenderable(renderable())
-      current = patch(current, next)
-    })
-    return current
-  }
-
-  console.warn('Invalid renderable: ', renderable)
-  return [document.createComment('')]
+  })
 }
 
-export function render(renderable: Renderable, container: ParentNode) {
-  const nodes = normalizeRenderable(renderable)
-  const current = Array.from(container.childNodes)
-  if (!current.length) {
-    container.append(...nodes)
-  } else {
-    patch(current, nodes)
-  }
-}
-
+/**
+ * 将当前节点列表 patch 为下一个节点列表
+ */
 function patch(current: Node[], next: Node[]): Node[] {
-  if (!current.length) return next
-
+  if (current.length === 0) throw new Error('current is empty')
   const parent = current[0].parentNode
-  if (!parent) return next
+  if (!parent) throw new Error('parent is null')
 
-  const anchor = current[current.length - 1].nextSibling
-  const pool = new Set(current) // 可复用节点池
+  const pool = new Set(current)
   const result: Node[] = []
 
   // 阶段1：构建结果列表，最大化复用
@@ -94,7 +84,7 @@ function patch(current: Node[], next: Node[]): Node[] {
       continue
     }
 
-    // 从剩余节点中查找可复用的
+    // 从剩余池中查找可复用节点
     let found = false
     for (const old of pool) {
       if (reuse(old, node)) {
@@ -111,13 +101,13 @@ function patch(current: Node[], next: Node[]): Node[] {
     }
   }
 
-  // 阶段2：移除未使用的节点
+  // 阶段2：移除未使用节点
   for (const node of pool) {
     parent.removeChild(node)
   }
 
   // 阶段3：调整位置，倒序遍历以最小化移动
-  let after: Node | null = anchor
+  let after: Node | null = current[current.length - 1].nextSibling
   for (let i = result.length - 1; i >= 0; i--) {
     const node = result[i]
     if (node.parentNode !== parent || node.nextSibling !== after) {
@@ -129,6 +119,57 @@ function patch(current: Node[], next: Node[]): Node[] {
   return result
 }
 
+/**
+ * 解析 Renderable 为 Node[] 并收集待处理信号
+ * 纯函数，对于信号，使用 untrack 获取当前值并递归解析
+ */
+function resolve(renderable: Renderable): ResolveResult {
+  if (renderable == null || typeof renderable === 'boolean') {
+    return { nodes: [], pending: [] }
+  }
+
+  if (typeof renderable === 'string' || typeof renderable === 'number') {
+    return { nodes: [document.createTextNode(String(renderable))], pending: [] }
+  }
+
+  if (renderable instanceof Node) {
+    return { nodes: [renderable], pending: [] }
+  }
+
+  if (Array.isArray(renderable)) {
+    const results = renderable.map(resolve)
+    const nodes: Node[] = []
+    const pending: [Signal<Renderable>, Node[]][] = []
+
+    for (const result of results) {
+      nodes.push(...result.nodes)
+      pending.push(...result.pending)
+    }
+
+    return { nodes, pending }
+  }
+
+  if (isSignal(renderable)) {
+    // 使用 untrack 获取当前值而不创建依赖
+    const result = resolve(untrack(() => renderable()))
+    /**
+     * signal 在 active 时，需要建立 effect
+     * 在 effect 中，会去 patch
+     * patch 需要当前节点不能为空
+     * 因为，需要当前节点来确定插入位置和父节点
+     */
+    if (result.nodes.length === 0) {
+      const nodes = [document.createComment('')]
+      return { nodes, pending: [[renderable, nodes]] }
+    } else {
+      return { nodes: result.nodes, pending: [[renderable, result.nodes]] }
+    }
+  }
+
+  console.warn('invalid renderable: ', renderable)
+  return { nodes: [], pending: [] }
+}
+
 function reuse(old: Node, node: Node): boolean {
   // 注释节点：都是占位符，直接复用
   if (
@@ -138,7 +179,7 @@ function reuse(old: Node, node: Node): boolean {
     return true
   }
 
-  // 文本节点：更新内容后复用
+  // 文本节点：更新内容并复用
   if (old.nodeType === Node.TEXT_NODE && node.nodeType === Node.TEXT_NODE) {
     if (old.textContent !== node.textContent) {
       old.textContent = node.textContent
