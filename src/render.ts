@@ -2,6 +2,8 @@ import { createEffect, isSignal, type Signal, untrack } from './reactive'
 
 export type Component<P extends object> = RenderFactory<P[]>
 
+export type MaybeSignal<T> = Signal<T> | T
+
 export type ParentProps<P extends object> = P & { children?: Renderable }
 
 export type Renderable =
