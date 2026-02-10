@@ -1,5 +1,9 @@
 import { createEffect, isSignal, type Signal, untrack } from './reactive'
 
+export type Component<P extends object> = RenderFactory<P[]>
+
+export type ParentProps<P extends object> = P & { children?: Renderable }
+
 export type Renderable =
   | boolean
   | Node
@@ -9,6 +13,14 @@ export type Renderable =
   | Signal<Renderable>
   | string
   | undefined
+
+export type RenderFactory<Args extends unknown[] = unknown[]> = (
+  ...args: Args
+) => Renderable
+
+export type WithSignal<T> = {
+  [K in keyof T]: T[K] extends Renderable ? Signal<T[K]> | T[K] : T[K]
+}
 
 interface ResolveResult {
   nodes: VNode[]
