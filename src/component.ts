@@ -189,13 +189,13 @@ function resolve(renderable: Renderable): ResolveResult {
 }
 
 /** 判断旧节点能否复用为新虚拟节点 */
-function reuse(a: Node, n: VNode): boolean {
+function reuse(old: Node, nu: VNode): boolean {
   // 注释占位符复用
-  if (n === null && a.nodeType === Node.COMMENT_NODE) return true
+  if (nu === null && old.nodeType === Node.COMMENT_NODE) return true
 
   // 文本节点复用并更新内容
-  if (typeof n === 'string' && a.nodeType === Node.TEXT_NODE) {
-    if (a.textContent !== n) a.textContent = n
+  if (typeof nu === 'string' && old.nodeType === Node.TEXT_NODE) {
+    if (old.textContent !== nu) old.textContent = nu
     return true
   }
 
