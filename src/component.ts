@@ -51,9 +51,7 @@ function active(signal: Signal<Renderable>, nodes: Node[]) {
     if (initial) {
       initial = false
     } else {
-      const r = resolve(value)
-      // 保证节点列表非空，以便后续 patch 能定位
-      if (r.nodes.length === 0) r.nodes.push(null)
+      const r = resolve(value, true)
       nodes = patch(nodes, r.nodes)
 
       for (const [signal, start, count] of r.pending) {
@@ -138,9 +136,9 @@ function real(v: VNode): Node {
  * 解析 Renderable 为 VNode[] 并收集待处理信号
  * 纯函数，不创建 DOM 节点，仅产出轻量描述
  */
-function resolve(renderable: Renderable): ResolveResult {
+function resolve(renderable: Renderable, hold = false): ResolveResult {
   if (renderable == null || typeof renderable === 'boolean') {
-    return { nodes: [], pending: [] }
+    return { nodes: hold ? [null] : [], pending: [] }
   }
 
   if (typeof renderable === 'string' || typeof renderable === 'number') {
@@ -164,30 +162,24 @@ function resolve(renderable: Renderable): ResolveResult {
       }
     }
 
+    if (hold && nodes.length === 0) nodes.push(null)
     return { nodes, pending }
   }
 
   if (isSignal(renderable)) {
     // 使用 untrack 获取当前值而不创建依赖
-    const r = resolve(untrack(() => renderable()))
-    /**
-     * signal 在 active 时，需要建立 effect
-     * 在 effect 中，会去 patch
-     * patch 需要旧节点不能为空
-     * 因为，需要旧节点来确定插入位置和父节点
-     */
-    if (r.nodes.length === 0) {
-      return { nodes: [null], pending: [[renderable, 0, 1]] }
-    } else {
-      return {
-        nodes: r.nodes,
-        pending: [...r.pending, [renderable, 0, r.nodes.length]],
-      }
+    const r = resolve(
+      untrack(() => renderable()),
+      true,
+    )
+    return {
+      nodes: r.nodes,
+      pending: [...r.pending, [renderable, 0, r.nodes.length]],
     }
   }
 
   console.warn('invalid renderable: ', renderable)
-  return { nodes: [], pending: [] }
+  return { nodes: hold ? [null] : [], pending: [] }
 }
 
 /** 判断旧节点能否复用为新虚拟节点 */
