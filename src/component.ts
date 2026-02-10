@@ -10,6 +10,13 @@ export type Renderable =
   | string
   | undefined
 
+interface PatchResult {
+  /** 新的节点列表 */
+  nodes: Node[]
+  /** 节点替换映射：旧节点 -> 新节点 */
+  subs: Map<Node, Node>
+}
+
 interface ResolveResult {
   nodes: Node[]
   /**
@@ -42,13 +49,22 @@ function active(signal: Signal<Renderable>, nodes: Node[]) {
   let initial = true
   createEffect(() => {
     const value = signal()
-
     if (initial) {
       initial = false
     } else {
-      const result = resolve(value)
-      nodes = patch(nodes, result.nodes)
-      for (const [signal, nodes] of result.pending) {
+      const rr = resolve(value)
+      const pr = patch(nodes, rr.nodes)
+      nodes = pr.nodes
+
+      // 修正 pending 中的节点引用
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      for (const [_, nodes] of rr.pending) {
+        for (let i = 0; i < nodes.length; i++) {
+          nodes[i] = pr.subs.get(nodes[i]) ?? nodes[i]
+        }
+      }
+
+      for (const [signal, nodes] of rr.pending) {
         active(signal, nodes)
       }
     }
@@ -58,13 +74,14 @@ function active(signal: Signal<Renderable>, nodes: Node[]) {
 /**
  * 将旧节点列表 patch 为新节点列表
  */
-function patch(old: Node[], nu: Node[]): Node[] {
+function patch(old: Node[], nu: Node[]): PatchResult {
   if (old.length === 0) throw new Error('old is empty')
   const parent = old[0].parentNode
   if (!parent) throw new Error('parent is null')
 
   const rest = new Set(old)
-  const out: Node[] = []
+  const nodes: Node[] = []
+  const subs = new Map<Node, Node>()
 
   // 阶段1：构建结果列表，最大化复用
   for (let i = 0; i < nu.length; i++) {
@@ -72,14 +89,15 @@ function patch(old: Node[], nu: Node[]): Node[] {
 
     // 相同引用，直接复用
     if (rest.has(n)) {
-      out.push(n)
+      nodes.push(n)
       rest.delete(n)
       continue
     }
 
     // 优先同位置匹配
     if (i < old.length && rest.has(old[i]) && reuse(old[i], n)) {
-      out.push(old[i])
+      nodes.push(old[i])
+      subs.set(n, old[i])
       rest.delete(old[i])
       continue
     }
@@ -88,7 +106,8 @@ function patch(old: Node[], nu: Node[]): Node[] {
     let hit = false
     for (const r of rest) {
       if (reuse(r, n)) {
-        out.push(r)
+        nodes.push(r)
+        subs.set(n, r)
         rest.delete(r)
         hit = true
         break
@@ -97,7 +116,7 @@ function patch(old: Node[], nu: Node[]): Node[] {
 
     // 使用新节点
     if (!hit) {
-      out.push(n)
+      nodes.push(n)
     }
   }
 
@@ -108,15 +127,15 @@ function patch(old: Node[], nu: Node[]): Node[] {
 
   // 阶段3：调整位置，倒序遍历以最小化移动
   let tail: Node | null = old[old.length - 1].nextSibling
-  for (let i = out.length - 1; i >= 0; i--) {
-    const node = out[i]
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]
     if (node.parentNode !== parent || node.nextSibling !== tail) {
       parent.insertBefore(node, tail)
     }
     tail = node
   }
 
-  return out
+  return { nodes, subs }
 }
 
 /**
@@ -162,7 +181,10 @@ function resolve(renderable: Renderable): ResolveResult {
       const nodes = [document.createComment('')]
       return { nodes, pending: [[renderable, nodes]] }
     } else {
-      return { nodes: result.nodes, pending: [[renderable, result.nodes]] }
+      return {
+        nodes: result.nodes,
+        pending: [...result.pending, [renderable, result.nodes]],
+      }
     }
   }
 
