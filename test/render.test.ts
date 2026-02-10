@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
-import { insert, type Renderable } from '../src/component'
 import { batch, createComputed, createStore } from '../src/reactive'
+import { insert, type Renderable } from '../src/render'
 
 // 辅助函数：收集父节点下所有子节点的文本表示
 function collect(parent: ParentNode): string[] {

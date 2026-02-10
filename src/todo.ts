@@ -1,4 +1,4 @@
-import type { ParentProps } from './component'
+import type { ParentProps } from './render'
 
 import { createEffect, isSignal } from './reactive'
 
