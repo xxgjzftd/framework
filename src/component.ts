@@ -56,67 +56,67 @@ function active(signal: Signal<Renderable>, nodes: Node[]) {
 }
 
 /**
- * 将当前节点列表 patch 为下一个节点列表
+ * 将旧节点列表 patch 为新节点列表
  */
-function patch(current: Node[], next: Node[]): Node[] {
-  if (current.length === 0) throw new Error('current is empty')
-  const parent = current[0].parentNode
+function patch(old: Node[], nu: Node[]): Node[] {
+  if (old.length === 0) throw new Error('old is empty')
+  const parent = old[0].parentNode
   if (!parent) throw new Error('parent is null')
 
-  const pool = new Set(current)
-  const result: Node[] = []
+  const rest = new Set(old)
+  const out: Node[] = []
 
   // 阶段1：构建结果列表，最大化复用
-  for (let i = 0; i < next.length; i++) {
-    const node = next[i]
+  for (let i = 0; i < nu.length; i++) {
+    const n = nu[i]
 
     // 相同引用，直接复用
-    if (pool.has(node)) {
-      result.push(node)
-      pool.delete(node)
+    if (rest.has(n)) {
+      out.push(n)
+      rest.delete(n)
       continue
     }
 
     // 优先同位置匹配
-    if (i < current.length && pool.has(current[i]) && reuse(current[i], node)) {
-      result.push(current[i])
-      pool.delete(current[i])
+    if (i < old.length && rest.has(old[i]) && reuse(old[i], n)) {
+      out.push(old[i])
+      rest.delete(old[i])
       continue
     }
 
     // 从剩余池中查找可复用节点
-    let found = false
-    for (const old of pool) {
-      if (reuse(old, node)) {
-        result.push(old)
-        pool.delete(old)
-        found = true
+    let hit = false
+    for (const r of rest) {
+      if (reuse(r, n)) {
+        out.push(r)
+        rest.delete(r)
+        hit = true
         break
       }
     }
 
     // 使用新节点
-    if (!found) {
-      result.push(node)
+    if (!hit) {
+      out.push(n)
     }
   }
 
   // 阶段2：移除未使用节点
-  for (const node of pool) {
+  for (const node of rest) {
     parent.removeChild(node)
   }
 
   // 阶段3：调整位置，倒序遍历以最小化移动
-  let after: Node | null = current[current.length - 1].nextSibling
-  for (let i = result.length - 1; i >= 0; i--) {
-    const node = result[i]
-    if (node.parentNode !== parent || node.nextSibling !== after) {
-      parent.insertBefore(node, after)
+  let tail: Node | null = old[old.length - 1].nextSibling
+  for (let i = out.length - 1; i >= 0; i--) {
+    const node = out[i]
+    if (node.parentNode !== parent || node.nextSibling !== tail) {
+      parent.insertBefore(node, tail)
     }
-    after = node
+    tail = node
   }
 
-  return result
+  return out
 }
 
 /**
@@ -155,8 +155,8 @@ function resolve(renderable: Renderable): ResolveResult {
     /**
      * signal 在 active 时，需要建立 effect
      * 在 effect 中，会去 patch
-     * patch 需要当前节点不能为空
-     * 因为，需要当前节点来确定插入位置和父节点
+     * patch 需要旧节点不能为空
+     * 因为，需要旧节点来确定插入位置和父节点
      */
     if (result.nodes.length === 0) {
       const nodes = [document.createComment('')]
@@ -170,19 +170,16 @@ function resolve(renderable: Renderable): ResolveResult {
   return { nodes: [], pending: [] }
 }
 
-function reuse(old: Node, node: Node): boolean {
+function reuse(a: Node, b: Node): boolean {
   // 注释节点：都是占位符，直接复用
-  if (
-    old.nodeType === Node.COMMENT_NODE &&
-    node.nodeType === Node.COMMENT_NODE
-  ) {
+  if (a.nodeType === Node.COMMENT_NODE && b.nodeType === Node.COMMENT_NODE) {
     return true
   }
 
   // 文本节点：更新内容并复用
-  if (old.nodeType === Node.TEXT_NODE && node.nodeType === Node.TEXT_NODE) {
-    if (old.textContent !== node.textContent) {
-      old.textContent = node.textContent
+  if (a.nodeType === Node.TEXT_NODE && b.nodeType === Node.TEXT_NODE) {
+    if (a.textContent !== b.textContent) {
+      a.textContent = b.textContent
     }
     return true
   }
