@@ -52,6 +52,8 @@ function active(signal: Signal<Renderable>, nodes: Node[]) {
       initial = false
     } else {
       const r = resolve(value)
+      // 保证节点列表非空，以便后续 patch 能定位
+      if (r.nodes.length === 0) r.nodes.push(null)
       nodes = patch(nodes, r.nodes)
 
       for (const [signal, start, count] of r.pending) {
