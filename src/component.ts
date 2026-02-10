@@ -10,21 +10,17 @@ export type Renderable =
   | string
   | undefined
 
-interface PatchResult {
-  /** 新的节点列表 */
-  nodes: Node[]
-  /** 节点替换映射：旧节点 -> 新节点 */
-  subs: Map<Node, Node>
+interface ResolveResult {
+  nodes: VNode[]
+  /**
+   * 待建立 effect 的 signal 及其在 nodes 中的位置范围
+   * [signal, startIndex, count]，count 一定大于 0
+   */
+  pending: [Signal<Renderable>, number, number][]
 }
 
-interface ResolveResult {
-  nodes: Node[]
-  /**
-   * 待建立 effect 的 signal 和对应节点元组列表
-   * Node[] 一定不为空，由 resolve 函数保证
-   */
-  pending: [Signal<Renderable>, Node[]][]
-}
+/** 虚拟节点：null 延迟创建注释占位符，string 延迟创建文本节点 */
+type VNode = Node | null | string
 
 /**
  * 将 Renderable 插入到指定父节点和锚点位置
@@ -35,13 +31,16 @@ export function insert(
   parent: ParentNode,
   anchor: Node | null = null,
 ) {
-  const result = resolve(renderable)
-  for (const node of result.nodes) {
+  const r = resolve(renderable)
+  const nodes: Node[] = []
+  for (const v of r.nodes) {
+    const node = real(v)
+    nodes.push(node)
     parent.insertBefore(node, anchor)
   }
 
-  for (const [signal, nodes] of result.pending) {
-    active(signal, nodes)
+  for (const [signal, start, count] of r.pending) {
+    active(signal, nodes.slice(start, start + count))
   }
 }
 
@@ -52,43 +51,33 @@ function active(signal: Signal<Renderable>, nodes: Node[]) {
     if (initial) {
       initial = false
     } else {
-      const rr = resolve(value)
-      const pr = patch(nodes, rr.nodes)
-      nodes = pr.nodes
+      const r = resolve(value)
+      nodes = patch(nodes, r.nodes)
 
-      // 修正 pending 中的节点引用
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      for (const [_, nodes] of rr.pending) {
-        for (let i = 0; i < nodes.length; i++) {
-          nodes[i] = pr.subs.get(nodes[i]) ?? nodes[i]
-        }
-      }
-
-      for (const [signal, nodes] of rr.pending) {
-        active(signal, nodes)
+      for (const [signal, start, count] of r.pending) {
+        active(signal, nodes.slice(start, start + count))
       }
     }
   })
 }
 
 /**
- * 将旧节点列表 patch 为新节点列表
+ * 将旧节点列表 patch 为新虚拟节点列表
  */
-function patch(old: Node[], nu: Node[]): PatchResult {
+function patch(old: Node[], nu: VNode[]): Node[] {
   if (old.length === 0) throw new Error('old is empty')
   const parent = old[0].parentNode
   if (!parent) throw new Error('parent is null')
 
   const rest = new Set(old)
   const nodes: Node[] = []
-  const subs = new Map<Node, Node>()
 
   // 阶段1：构建结果列表，最大化复用
   for (let i = 0; i < nu.length; i++) {
     const n = nu[i]
 
-    // 相同引用，直接复用
-    if (rest.has(n)) {
+    // 真实节点且存在于旧列表中，直接复用
+    if (n instanceof Node && rest.has(n)) {
       nodes.push(n)
       rest.delete(n)
       continue
@@ -97,7 +86,6 @@ function patch(old: Node[], nu: Node[]): PatchResult {
     // 优先同位置匹配
     if (i < old.length && rest.has(old[i]) && reuse(old[i], n)) {
       nodes.push(old[i])
-      subs.set(n, old[i])
       rest.delete(old[i])
       continue
     }
@@ -107,16 +95,15 @@ function patch(old: Node[], nu: Node[]): PatchResult {
     for (const r of rest) {
       if (reuse(r, n)) {
         nodes.push(r)
-        subs.set(n, r)
         rest.delete(r)
         hit = true
         break
       }
     }
 
-    // 使用新节点
+    // 无法复用，实体化新节点
     if (!hit) {
-      nodes.push(n)
+      nodes.push(real(n))
     }
   }
 
@@ -135,12 +122,19 @@ function patch(old: Node[], nu: Node[]): PatchResult {
     tail = node
   }
 
-  return { nodes, subs }
+  return nodes
+}
+
+/** 将 VNode 实体化为真实 DOM 节点 */
+function real(v: VNode): Node {
+  if (v === null) return document.createComment('')
+  if (typeof v === 'string') return document.createTextNode(v)
+  return v
 }
 
 /**
- * 解析 Renderable 为 Node[] 并收集待处理信号
- * 纯函数，对于信号，使用 untrack 获取当前值并递归解析
+ * 解析 Renderable 为 VNode[] 并收集待处理信号
+ * 纯函数，不创建 DOM 节点，仅产出轻量描述
  */
 function resolve(renderable: Renderable): ResolveResult {
   if (renderable == null || typeof renderable === 'boolean') {
@@ -148,7 +142,7 @@ function resolve(renderable: Renderable): ResolveResult {
   }
 
   if (typeof renderable === 'string' || typeof renderable === 'number') {
-    return { nodes: [document.createTextNode(String(renderable))], pending: [] }
+    return { nodes: [String(renderable)], pending: [] }
   }
 
   if (renderable instanceof Node) {
@@ -156,13 +150,16 @@ function resolve(renderable: Renderable): ResolveResult {
   }
 
   if (Array.isArray(renderable)) {
-    const results = renderable.map(resolve)
-    const nodes: Node[] = []
-    const pending: [Signal<Renderable>, Node[]][] = []
+    const nodes: VNode[] = []
+    const pending: [Signal<Renderable>, number, number][] = []
 
-    for (const result of results) {
-      nodes.push(...result.nodes)
-      pending.push(...result.pending)
+    for (const item of renderable) {
+      const r = resolve(item)
+      const offset = nodes.length
+      nodes.push(...r.nodes)
+      for (const [s, start, count] of r.pending) {
+        pending.push([s, start + offset, count])
+      }
     }
 
     return { nodes, pending }
@@ -170,20 +167,19 @@ function resolve(renderable: Renderable): ResolveResult {
 
   if (isSignal(renderable)) {
     // 使用 untrack 获取当前值而不创建依赖
-    const result = resolve(untrack(() => renderable()))
+    const r = resolve(untrack(() => renderable()))
     /**
      * signal 在 active 时，需要建立 effect
      * 在 effect 中，会去 patch
      * patch 需要旧节点不能为空
      * 因为，需要旧节点来确定插入位置和父节点
      */
-    if (result.nodes.length === 0) {
-      const nodes = [document.createComment('')]
-      return { nodes, pending: [[renderable, nodes]] }
+    if (r.nodes.length === 0) {
+      return { nodes: [null], pending: [[renderable, 0, 1]] }
     } else {
       return {
-        nodes: result.nodes,
-        pending: [...result.pending, [renderable, result.nodes]],
+        nodes: r.nodes,
+        pending: [...r.pending, [renderable, 0, r.nodes.length]],
       }
     }
   }
@@ -192,17 +188,14 @@ function resolve(renderable: Renderable): ResolveResult {
   return { nodes: [], pending: [] }
 }
 
-function reuse(a: Node, b: Node): boolean {
-  // 注释节点：都是占位符，直接复用
-  if (a.nodeType === Node.COMMENT_NODE && b.nodeType === Node.COMMENT_NODE) {
-    return true
-  }
+/** 判断旧节点能否复用为新虚拟节点 */
+function reuse(a: Node, n: VNode): boolean {
+  // 注释占位符复用
+  if (n === null && a.nodeType === Node.COMMENT_NODE) return true
 
-  // 文本节点：更新内容并复用
-  if (a.nodeType === Node.TEXT_NODE && b.nodeType === Node.TEXT_NODE) {
-    if (a.textContent !== b.textContent) {
-      a.textContent = b.textContent
-    }
+  // 文本节点复用并更新内容
+  if (typeof n === 'string' && a.nodeType === Node.TEXT_NODE) {
+    if (a.textContent !== n) a.textContent = n
     return true
   }
 
