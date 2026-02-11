@@ -71,7 +71,7 @@ export interface Scope {
   /**
    * 父作用域。
    */
-  parent?: Scope
+  parent: null | Scope
 }
 
 export type Setter<V> = (value: ((value: V) => V) | V) => void
@@ -309,6 +309,7 @@ export function createObserver(callback: VoidFunction): Observer {
     children: null,
     cleanups: null,
     level: 0,
+    parent: null,
     [SIGNALS]: null,
     state: ObserverState.STALE,
   }
@@ -343,7 +344,7 @@ export function createScope(): Scope {
     children: null,
     cleanups: null,
     level: ActiveScope ? ActiveScope.level + 1 : 0,
-    parent: ActiveScope ?? undefined,
+    parent: ActiveScope,
   }
 }
 

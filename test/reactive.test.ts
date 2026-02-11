@@ -208,7 +208,7 @@ describe('createObserver', () => {
     const observer = createObserver(() => {
       /* empty */
     })
-    expect(observer.parent).toBeUndefined()
+    expect(observer.parent).toBeNull()
   })
 
   test('初始无子节点', () => {
