@@ -9,6 +9,7 @@ import {
   createComputed,
   createEffect,
   createObserver,
+  createScope,
   createStore,
   dispose,
   flushObservers,
@@ -19,6 +20,7 @@ import {
   ObserverState,
   onCleanup,
   runObserver,
+  runWithScope,
   SIGNALS,
   syncObserver,
   track,
@@ -239,7 +241,7 @@ describe('createObserver', () => {
 })
 
 describe('track', () => {
-  test('无 ActiveObserver 时 track 不做任何操作', () => {
+  test('无 ActiveScope 时 track 不做任何操作', () => {
     const store = createStore(1)
     track(store)
     expect(store[OBSERVERS]).toBeNull()
@@ -370,8 +372,8 @@ describe('trigger', () => {
   })
 })
 
-describe('cleanObserver', () => {
-  test('clean 从所有追踪的 store 中移除 observer', () => {
+describe('dispose', () => {
+  test('dispose 从所有追踪的 store 中移除 observer', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
@@ -382,7 +384,7 @@ describe('cleanObserver', () => {
     expect(store[OBSERVERS]?.has(observer)).toBe(false)
   })
 
-  test('clean 清空 observer 的 SIGNALS 集合', () => {
+  test('dispose 清空 observer 的 SIGNALS 集合', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
@@ -393,7 +395,7 @@ describe('cleanObserver', () => {
     expect(observer[SIGNALS]).toBeNull()
   })
 
-  test('clean 处理没有 sources 的 observer', () => {
+  test('dispose 处理没有 sources 的 observer', () => {
     const observer = createObserver(() => {
       /* empty */
     })
@@ -402,7 +404,7 @@ describe('cleanObserver', () => {
     }).not.toThrow()
   })
 
-  test('clean 执行所有 cleanup 函数', () => {
+  test('dispose 执行所有 cleanup 函数', () => {
     const cleanup1 = vi.fn()
     const cleanup2 = vi.fn()
     const observer = createObserver(() => {
@@ -417,7 +419,7 @@ describe('cleanObserver', () => {
     expect(cleanup2).toHaveBeenCalledTimes(1)
   })
 
-  test('clean 清空 observer 的 CLEANUPS', () => {
+  test('dispose 清空 observer 的 CLEANUPS', () => {
     const observer = createObserver(() => {
       onCleanup(() => {
         /* empty */
@@ -429,7 +431,7 @@ describe('cleanObserver', () => {
     expect(observer.cleanups).toBeNull()
   })
 
-  test('clean 重置状态为 SYNCED', () => {
+  test('dispose 重置状态为 SYNCED', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
@@ -1473,5 +1475,43 @@ describe('复杂依赖场景', () => {
     // 优先处理非后代 computed，保证最佳性能
     expect(descendantComputedRunCount).toBe(2)
     expect(nonDescendantComputedRunCount).toBe(2)
+  })
+})
+
+describe('createScope', () => {
+  test('隔离作用域内 effect 独立于外部', () => {
+    const store = createStore(0)
+    let innerCount = 0
+
+    const scope = createScope()
+    runWithScope(scope, () => {
+      createEffect(() => {
+        store()
+        innerCount++
+      })
+    })
+
+    expect(innerCount).toBe(1)
+    store(1)
+    expect(innerCount).toBe(2)
+  })
+
+  test('dispose 清理子 effect', () => {
+    const store = createStore(0)
+    let count = 0
+
+    const scope = createScope()
+    runWithScope(scope, () => {
+      createEffect(() => {
+        store()
+        count++
+      })
+      expect(count).toBe(1)
+    })
+    dispose(scope)
+
+    store(1)
+    // dispose 后 effect 不再触发
+    expect(count).toBe(1)
   })
 })

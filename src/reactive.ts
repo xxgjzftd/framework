@@ -223,11 +223,6 @@ export let ActiveScope: null | Scope = null
 export let TrackingObserver: null | Observer = null
 
 /**
- * @deprecated 请使用 `ActiveScope` 和 `TrackingObserver`。
- */
-export { ActiveScope as ActiveObserver }
-
-/**
  * 在 `batch` 期间收集的待运行观察者。
  */
 export let BatchedObservers: null | Set<Observer> = null
@@ -251,49 +246,12 @@ export function batch<T>(callback: () => T): T {
 }
 
 /**
- * 销毁作用域，递归清理子作用域并执行清理函数。
- * 如果是观察者，还会断开其与所有信号的连接。
- *
- * @param scope 要销毁的作用域或观察者
- */
-export function dispose(scope: Scope): void {
-  if (scope.children) {
-    for (const child of scope.children) {
-      dispose(child)
-    }
-    scope.children = null
-  }
-
-  // 只有 Observer 才需要清理信号依赖
-  if (isObserver(scope)) {
-    if (scope[SIGNALS]) {
-      for (const signal of scope[SIGNALS]) {
-        signal[OBSERVERS]?.delete(scope)
-      }
-      scope[SIGNALS] = null
-    }
-    scope.state = ObserverState.SYNCED
-  }
-
-  if (scope.cleanups) {
-    for (const cleanup of scope.cleanups) {
-      cleanup()
-    }
-    scope.cleanups = null
-  }
-}
-
-/**
- * @deprecated 请使用 `dispose`。
- */
-export const cleanObserver = dispose
-
-/**
  * 创建计算属性 (Computed)。
  */
 export function createComputed<V>(
   getter: ComputedGetter<NoInfer<V> | undefined, V>,
 ): Computed<V>
+
 export function createComputed<V>(
   getter: ComputedGetter<NoInfer<V>, V>,
   init: V,
@@ -333,7 +291,6 @@ export function createComputed<V>(
 
   return computed
 }
-
 /**
  * 创建一个副作用 (Effect)，并立即执行。
  */
@@ -367,7 +324,7 @@ export function createObserver(callback: VoidFunction): Observer {
 /**
  * 创建一个隔离的作用域。
  *
- * 作用域用于管理 Effect、Computed 和清理函数的生命周期。
+ * 作用域用于管理子 `Scope` 和清理函数的生命周期。
  * 需要配合 `runWithScope` 函数使用，在指定作用域内执行代码。
  *
  * @example
@@ -391,29 +348,37 @@ export function createScope(): Scope {
 }
 
 /**
- * 在指定作用域内执行函数。
+ * 销毁作用域，递归清理子作用域并执行清理函数。
+ * 如果是观察者，还会断开其与所有信号的连接。
  *
- * 在执行期间，所有创建的 Effect、Computed 和 onCleanup 注册的函数
- * 都会归属于该作用域。执行结束后自动恢复原来的作用域。
- *
- * @param scope 要在其内执行的目标作用域
- * @param fn 要执行的函数
- * @returns 函数的返回值
+ * @param scope 要销毁的作用域或观察者
  */
-export function runWithScope<T>(scope: Scope, fn: () => T): T {
-  const prevScope = ActiveScope
-  ActiveScope = scope
-  try {
-    return fn()
-  } finally {
-    ActiveScope = prevScope
+export function dispose(scope: Scope): void {
+  if (scope.children) {
+    for (const child of scope.children) {
+      dispose(child)
+    }
+    scope.children = null
+  }
+
+  // 只有 Observer 才需要清理信号依赖
+  if (isObserver(scope)) {
+    if (scope[SIGNALS]) {
+      for (const signal of scope[SIGNALS]) {
+        signal[OBSERVERS]?.delete(scope)
+      }
+      scope[SIGNALS] = null
+    }
+    scope.state = ObserverState.SYNCED
+  }
+
+  if (scope.cleanups) {
+    for (const cleanup of scope.cleanups) {
+      cleanup()
+    }
+    scope.cleanups = null
   }
 }
-
-/**
- * @deprecated 请使用 `createScope`。
- */
-export const createRoot = createScope
 
 /**
  * 在 `batch` 上下文中同步（执行）一批观察者。
@@ -467,6 +432,26 @@ export function runObserver(observer: Observer): void {
   } finally {
     ActiveScope = prevScope
     TrackingObserver = prevTracking
+  }
+}
+
+/**
+ * 在指定作用域内执行函数。
+ *
+ * 在执行期间，所有创建的 Scope 和 onCleanup 注册的函数
+ * 都会归属于该作用域。执行结束后自动恢复原来的作用域。
+ *
+ * @param scope 要在其内执行的目标作用域
+ * @param callback 要执行的函数
+ * @returns 函数的返回值
+ */
+export function runWithScope<T>(scope: Scope, callback: () => T): T {
+  const prevScope = ActiveScope
+  ActiveScope = scope
+  try {
+    return callback()
+  } finally {
+    ActiveScope = prevScope
   }
 }
 

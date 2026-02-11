@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest'
 import {
   batch,
   createComputed,
-  createEffect,
   createScope,
   createStore,
   dispose,
@@ -851,44 +850,6 @@ describe('repeat', () => {
       expect(parent.textContent).toBe('BC')
       // id=2 节点复用
       expect(parent.children[0]).toBe(secondLi)
-    })
-  })
-
-  describe('createRoot', () => {
-    test('隔离作用域内 effect 独立于外部', () => {
-      const store = createStore(0)
-      let innerCount = 0
-
-      const scope = createScope()
-      runWithScope(scope, () => {
-        createEffect(() => {
-          store()
-          innerCount++
-        })
-      })
-
-      expect(innerCount).toBe(1)
-      store(1)
-      expect(innerCount).toBe(2)
-    })
-
-    test('dispose 清理子 effect', () => {
-      const store = createStore(0)
-      let count = 0
-
-      const scope = createScope()
-      runWithScope(scope, () => {
-        createEffect(() => {
-          store()
-          count++
-        })
-        expect(count).toBe(1)
-      })
-      dispose(scope)
-
-      store(1)
-      // dispose 后 effect 不再触发
-      expect(count).toBe(1)
     })
   })
 })
