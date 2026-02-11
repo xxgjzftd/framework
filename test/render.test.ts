@@ -1,7 +1,21 @@
 import { describe, expect, test } from 'vitest'
 
-import { batch, createComputed, createStore } from '../src/reactive'
-import { insert, type Renderable } from '../src/render'
+import {
+  batch,
+  createComputed,
+  createEffect,
+  createRoot,
+  createStore,
+} from '../src/reactive'
+import {
+  attr,
+  cond,
+  insert,
+  on,
+  prop,
+  type Renderable,
+  repeat,
+} from '../src/render'
 
 // 辅助函数：收集父节点下所有子节点的文本表示
 function collect(parent: ParentNode): string[] {
@@ -440,6 +454,437 @@ describe('insert', () => {
 
       b('Y')
       expect(parent.textContent).toBe('XY')
+    })
+  })
+})
+
+describe('attr', () => {
+  test('设置字符串属性', () => {
+    const el = document.createElement('div')
+    attr(el, 'id', 'test')
+    expect(el.getAttribute('id')).toBe('test')
+  })
+
+  test('true 设置空字符串属性', () => {
+    const el = document.createElement('input')
+    attr(el, 'disabled', true)
+    expect(el.hasAttribute('disabled')).toBe(true)
+    expect(el.getAttribute('disabled')).toBe('')
+  })
+
+  test('false 移除属性', () => {
+    const el = document.createElement('input')
+    el.setAttribute('disabled', '')
+    attr(el, 'disabled', false)
+    expect(el.hasAttribute('disabled')).toBe(false)
+  })
+
+  test('null 移除属性', () => {
+    const el = document.createElement('div')
+    el.setAttribute('title', 'hello')
+    attr(el, 'title', null)
+    expect(el.hasAttribute('title')).toBe(false)
+  })
+
+  test('响应式更新属性', () => {
+    const el = document.createElement('div')
+    const cls = createStore('a')
+    attr(el, 'class', cls)
+    expect(el.getAttribute('class')).toBe('a')
+
+    cls('b')
+    expect(el.getAttribute('class')).toBe('b')
+  })
+
+  test('响应式切换布尔属性', () => {
+    const el = document.createElement('input')
+    const disabled = createStore(false)
+    attr(el, 'disabled', disabled)
+    expect(el.hasAttribute('disabled')).toBe(false)
+
+    disabled(true)
+    expect(el.hasAttribute('disabled')).toBe(true)
+
+    disabled(false)
+    expect(el.hasAttribute('disabled')).toBe(false)
+  })
+})
+
+describe('cond', () => {
+  test('静态 true 返回 whenTrue', () => {
+    const parent = document.createElement('div')
+    insert(cond(true, 'yes', 'no'), parent)
+    expect(parent.textContent).toBe('yes')
+  })
+
+  test('静态 false 返回 whenFalse', () => {
+    const parent = document.createElement('div')
+    insert(cond(false, 'yes', 'no'), parent)
+    expect(parent.textContent).toBe('no')
+  })
+
+  test('静态 false 无 whenFalse 时不渲染', () => {
+    const parent = document.createElement('div')
+    insert(cond(false, 'yes'), parent)
+    expect(parent.childNodes.length).toBe(0)
+  })
+
+  test('响应式切换分支', () => {
+    const parent = document.createElement('div')
+    const flag = createStore(true)
+    insert(cond(flag, 'yes', 'no'), parent)
+    expect(parent.textContent).toBe('yes')
+
+    flag(false)
+    expect(parent.textContent).toBe('no')
+
+    flag(true)
+    expect(parent.textContent).toBe('yes')
+  })
+
+  test('分支含信号', () => {
+    const parent = document.createElement('div')
+    const flag = createStore(true)
+    const name = createStore('Alice')
+    insert(cond(flag, name, 'hidden'), parent)
+    expect(parent.textContent).toBe('Alice')
+
+    name('Bob')
+    expect(parent.textContent).toBe('Bob')
+
+    flag(false)
+    expect(parent.textContent).toBe('hidden')
+  })
+})
+
+describe('on', () => {
+  test('注册事件监听器', () => {
+    const el = document.createElement('button')
+    let clicked = false
+    createRoot(() => {
+      on(el, 'click', () => {
+        clicked = true
+      })
+    })
+    el.click()
+    expect(clicked).toBe(true)
+  })
+
+  test('作用域销毁后自动移除监听', () => {
+    const el = document.createElement('button')
+    let count = 0
+    createRoot((dispose) => {
+      on(el, 'click', () => {
+        count++
+      })
+      el.click()
+      expect(count).toBe(1)
+
+      dispose()
+    })
+    el.click()
+    expect(count).toBe(1)
+  })
+})
+
+describe('prop', () => {
+  test('设置静态属性', () => {
+    const input = document.createElement('input')
+    prop(input, 'type', 'checkbox')
+    expect(input.type).toBe('checkbox')
+  })
+
+  test('响应式更新属性', () => {
+    const input = document.createElement('input')
+    const checked = createStore(false)
+    prop(input, 'checked', checked)
+    expect(input.checked).toBe(false)
+
+    checked(true)
+    expect(input.checked).toBe(true)
+
+    checked(false)
+    expect(input.checked).toBe(false)
+  })
+
+  test('响应式设置 value', () => {
+    const input = document.createElement('input')
+    const value = createStore('hello')
+    prop(input, 'value', value)
+    expect(input.value).toBe('hello')
+
+    value('world')
+    expect(input.value).toBe('world')
+  })
+})
+
+describe('repeat', () => {
+  describe('静态列表', () => {
+    test('渲染静态数组', () => {
+      const parent = document.createElement('ul')
+      insert(
+        repeat(['a', 'b', 'c'], (item) => {
+          const li = document.createElement('li')
+          li.textContent = item
+          return li
+        }),
+        parent,
+      )
+      expect(parent.children.length).toBe(3)
+      expect(parent.textContent).toBe('abc')
+    })
+  })
+
+  describe('store-aware 列表', () => {
+    test('初始渲染', () => {
+      const parent = document.createElement('ul')
+      const todos = createStore([
+        { id: 1, text: 'A' },
+        { id: 2, text: 'B' },
+      ])
+
+      insert(
+        repeat(
+          todos,
+          (todo) => {
+            const li = document.createElement('li')
+            insert(todo.text, li)
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      expect(parent.children.length).toBe(2)
+      expect(parent.textContent).toBe('AB')
+    })
+
+    test('添加元素', () => {
+      const parent = document.createElement('ul')
+      const todos = createStore([{ id: 1, text: 'A' }])
+
+      insert(
+        repeat(
+          todos,
+          (todo) => {
+            const li = document.createElement('li')
+            insert(todo.text, li)
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      expect(parent.children.length).toBe(1)
+
+      todos((v) => [...v, { id: 2, text: 'B' }])
+      expect(parent.children.length).toBe(2)
+      expect(parent.textContent).toBe('AB')
+    })
+
+    test('删除尾部元素', () => {
+      const parent = document.createElement('ul')
+      const todos = createStore([
+        { id: 1, text: 'A' },
+        { id: 2, text: 'B' },
+      ])
+
+      insert(
+        repeat(
+          todos,
+          (todo) => {
+            const li = document.createElement('li')
+            insert(todo.text, li)
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      expect(parent.children.length).toBe(2)
+
+      todos([{ id: 1, text: 'A' }])
+      expect(parent.children.length).toBe(1)
+      expect(parent.textContent).toBe('A')
+    })
+
+    test('属性变化自动更新', () => {
+      const parent = document.createElement('ul')
+      const todos = createStore([
+        { id: 1, text: 'A' },
+        { id: 2, text: 'B' },
+      ])
+
+      insert(
+        repeat(
+          todos,
+          (todo) => {
+            const li = document.createElement('li')
+            insert(todo.text, li)
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      // 通过 store 细粒度更新，不触发列表重建
+      todos[0].text('X')
+      expect(parent.textContent).toBe('XB')
+    })
+
+    test('添加元素不重建已有节点', () => {
+      const parent = document.createElement('ul')
+      const todos = createStore([{ id: 1, text: 'A' }])
+
+      insert(
+        repeat(
+          todos,
+          (todo) => {
+            const li = document.createElement('li')
+            insert(todo.text, li)
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      const firstLi = parent.children[0]
+
+      todos((v) => [...v, { id: 2, text: 'B' }])
+      // 第一个 li 应被复用
+      expect(parent.children[0]).toBe(firstLi)
+      expect(parent.children.length).toBe(2)
+    })
+  })
+
+  describe('基于 key 列表', () => {
+    test('初始渲染', () => {
+      const parent = document.createElement('ul')
+      const source = createStore([
+        { id: 1, text: 'A' },
+        { id: 2, text: 'B' },
+      ])
+      const items = createComputed(() => source())
+
+      insert(
+        repeat(
+          items,
+          (item) => {
+            const li = document.createElement('li')
+            li.textContent = item.text
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      expect(parent.children.length).toBe(2)
+      expect(parent.textContent).toBe('AB')
+    })
+
+    test('添加元素', () => {
+      const parent = document.createElement('ul')
+      const source = createStore([{ id: 1, text: 'A' }])
+      const items = createComputed(() => source())
+
+      insert(
+        repeat(
+          items,
+          (item) => {
+            const li = document.createElement('li')
+            li.textContent = item.text
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      const firstLi = parent.children[0]
+
+      source((v) => [...v, { id: 2, text: 'B' }])
+      expect(parent.children.length).toBe(2)
+      expect(parent.textContent).toBe('AB')
+      // 已有节点复用
+      expect(parent.children[0]).toBe(firstLi)
+    })
+
+    test('删除元素', () => {
+      const parent = document.createElement('ul')
+      const source = createStore([
+        { id: 1, text: 'A' },
+        { id: 2, text: 'B' },
+        { id: 3, text: 'C' },
+      ])
+      const items = createComputed(() => source())
+
+      insert(
+        repeat(
+          items,
+          (item) => {
+            const li = document.createElement('li')
+            li.textContent = item.text
+            return li
+          },
+          (item) => item.id,
+        ),
+        parent,
+      )
+
+      const secondLi = parent.children[1]
+
+      // 删除第一个元素，保留 id=2 和 id=3
+      source([
+        { id: 2, text: 'B' },
+        { id: 3, text: 'C' },
+      ])
+      expect(parent.children.length).toBe(2)
+      expect(parent.textContent).toBe('BC')
+      // id=2 节点复用
+      expect(parent.children[0]).toBe(secondLi)
+    })
+  })
+
+  describe('createRoot', () => {
+    test('隔离作用域内 effect 独立于外部', () => {
+      const store = createStore(0)
+      let innerCount = 0
+
+      createRoot(() => {
+        createEffect(() => {
+          store()
+          innerCount++
+        })
+      })
+
+      expect(innerCount).toBe(1)
+      store(1)
+      expect(innerCount).toBe(2)
+    })
+
+    test('dispose 清理子 effect', () => {
+      const store = createStore(0)
+      let count = 0
+
+      createRoot((dispose) => {
+        createEffect(() => {
+          store()
+          count++
+        })
+        expect(count).toBe(1)
+
+        dispose()
+      })
+
+      store(1)
+      // dispose 后 effect 不再触发
+      expect(count).toBe(1)
     })
   })
 })

@@ -1,13 +1,13 @@
+import { createStore, type StoreNode } from './reactive'
 import {
-  createComputed,
-  createEffect,
-  createStore,
-  isSignal,
-  Signal,
-} from './reactive'
-import { insert, MaybeSignal, type ParentProps } from './render'
-
-type ButtonProps = ParentProps<{ onClick?: VoidFunction }>
+  cond,
+  insert,
+  type MaybeSignal,
+  on,
+  type ParentProps,
+  prop,
+  repeat,
+} from './render'
 
 interface Todo {
   completed: boolean
@@ -15,17 +15,24 @@ interface Todo {
   text: string
 }
 
+let nextId = 0
+
 export function TodoApp() {
   const el = document.createElement('div')
 
   const todos = createStore<Todo[]>([])
+
+  // 列表渲染：store-aware repeat，renderFn 接收 StoreNode<Todo>
   insert(TodoList({ todos }), el)
+
+  // 添加按钮
   insert(
     Button({
+      children: 'Add Todo',
       onClick: () => {
         todos((value) => [
           ...value,
-          { completed: false, id: Date.now(), text: 'New todo' },
+          { completed: false, id: nextId++, text: `Todo ${String(nextId)}` },
         ])
       },
     }),
@@ -35,7 +42,7 @@ export function TodoApp() {
   return el
 }
 
-function Button(props: ButtonProps) {
+function Button(props: ParentProps<{ onClick?: VoidFunction }>) {
   const el = document.createElement('button')
 
   insert(props.children, el)
@@ -46,30 +53,52 @@ function Button(props: ButtonProps) {
   return el
 }
 
-function TodoItem(props: {
-  completed: MaybeSignal<boolean>
-  text: MaybeSignal<string>
-}) {
-  const el = document.createElement('li')
-  const span = document.createElement('span')
-  insert(span, el)
-  insert(props.text, span)
-
-  const checkbox = document.createElement('input')
-  checkbox.type = 'checkbox'
-  if (isSignal(props.completed)) {
-    createEffect(() => {
-      checkbox.checked = (props.completed as Signal<boolean>)()
-    })
-  } else {
-    checkbox.checked = props.completed
-  }
-  insert(checkbox, el)
-  return el
+/** 包装元素为删除线样式 */
+function strikethrough(el: HTMLElement): HTMLElement {
+  const s = document.createElement('s')
+  s.appendChild(el)
+  return s
 }
 
-function TodoList(props: { todos: MaybeSignal<Todo[]> }) {
+function TodoItem(props: {
+  completed: MaybeSignal<boolean>
+  onToggle?: VoidFunction
+  text: MaybeSignal<string>
+}) {
+  const li = document.createElement('li')
+
+  const checkbox = document.createElement('input')
+  prop(checkbox, 'type', 'checkbox')
+  prop(checkbox, 'checked', props.completed)
+  if (props.onToggle) on(checkbox, 'change', props.onToggle)
+  insert(checkbox, li)
+
+  // 条件渲染：已完成显示删除线
+  const span = document.createElement('span')
+  insert(props.text, span)
+  insert(cond(props.completed, strikethrough(span), span), li)
+
+  return li
+}
+
+function TodoList(props: { todos: StoreNode<Todo[]> }) {
   const el = document.createElement('ul')
+
+  insert(
+    repeat(
+      props.todos,
+      (todo) =>
+        TodoItem({
+          completed: todo.completed,
+          onToggle: () => {
+            todo.completed((v) => !v)
+          },
+          text: todo.text,
+        }),
+      (item) => item.id,
+    ),
+    el,
+  )
 
   return el
 }

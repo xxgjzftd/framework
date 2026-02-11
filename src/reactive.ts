@@ -336,6 +336,33 @@ export function createObserver(callback: VoidFunction): Observer {
 }
 
 /**
+ * 创建一个隔离的响应式作用域。
+ *
+ * 在 `fn` 内部创建的所有 Effect 和 Computed 都归属于此作用域。
+ * 调用 `dispose` 会递归清理所有子观察者。
+ */
+export function createRoot<T>(fn: (dispose: VoidFunction) => T): T {
+  const prevActive = ActiveObserver
+  const scope: Observer = {
+    // eslint-disable-next-line @typescript-eslint/no-empty-function
+    callback: () => {},
+    children: null,
+    cleanups: null,
+    level: prevActive ? prevActive.level + 1 : 0,
+    [SIGNALS]: null,
+    state: ObserverState.SYNCED,
+  }
+  ActiveObserver = scope
+  try {
+    return fn(() => {
+      cleanObserver(scope)
+    })
+  } finally {
+    ActiveObserver = prevActive
+  }
+}
+
+/**
  * 在 `batch` 上下文中同步（执行）一批观察者。
  */
 export function flushObservers(observers: Observer[]): void {
@@ -358,6 +385,10 @@ export function isObserver(value: unknown): value is Observer {
 
 export function isSignal(value: unknown): value is Signal<unknown> {
   return value instanceof Function && OBSERVERS in value
+}
+
+export function isStoreNode(value: unknown): value is StoreNode<unknown> {
+  return isSignal(value) && ROOT in (value as object)
 }
 
 /**

@@ -1,4 +1,14 @@
-import { createEffect, isSignal, type Signal, untrack } from './reactive'
+import {
+  createComputed,
+  createEffect,
+  createRoot,
+  isSignal,
+  isStoreNode,
+  onCleanup,
+  type Signal,
+  type StoreNode,
+  untrack,
+} from './reactive'
 
 export type Component<P extends object> = RenderFactory<P[]>
 
@@ -37,6 +47,41 @@ interface ResolveResult {
 type VNode = Node | null | string
 
 /**
+ * 响应式设置元素 HTML 属性。
+ * false/null/undefined 移除属性，true 设置空字符串。
+ */
+export function attr(
+  el: Element,
+  name: string,
+  value: MaybeSignal<boolean | null | string | undefined>,
+): void {
+  if (isSignal(value)) {
+    createEffect(() => {
+      applyAttr(el, name, value())
+    })
+  } else {
+    applyAttr(el, name, value)
+  }
+}
+
+/**
+ * 条件渲染。根据条件返回对应分支 Renderable。
+ * 若 condition 为信号，自动创建计算属性追踪变化。
+ */
+export function cond(
+  condition: MaybeSignal<boolean>,
+  whenTrue: Renderable,
+  whenFalse?: Renderable,
+): Renderable {
+  if (!isSignal(condition)) {
+    return condition ? whenTrue : (whenFalse ?? null)
+  }
+  return createComputed<Renderable>(() =>
+    condition() ? whenTrue : (whenFalse ?? null),
+  )
+}
+
+/**
  * 将 Renderable 插入到指定父节点和锚点位置
  * 对于信号，创建初始节点并设置响应式更新
  */
@@ -58,6 +103,152 @@ export function insert(
   }
 }
 
+/**
+ * 注册事件监听器，并在所属响应式作用域销毁时自动移除。
+ */
+export function on<K extends keyof HTMLElementEventMap>(
+  el: HTMLElement,
+  event: K,
+  handler: (ev: HTMLElementEventMap[K]) => void,
+): void {
+  el.addEventListener(event, handler)
+  onCleanup(() => {
+    el.removeEventListener(event, handler)
+  })
+}
+
+/**
+ * 响应式设置元素 DOM 属性。
+ * 类似 insert 统一处理静态值和信号。
+ */
+export function prop<E extends Element, K extends keyof E>(
+  el: E,
+  key: K,
+  value: MaybeSignal<E[K]>,
+): void {
+  if (isSignal(value)) {
+    createEffect(() => {
+      el[key] = value()
+    })
+  } else {
+    el[key] = value
+  }
+}
+
+/**
+ * 列表渲染。将数组映射为 DOM 节点，支持响应式更新。
+ *
+ * StoreNode 版本：基于索引缓存，利用 Store 细粒度响应式自动更新属性变化。
+ * 普通 Signal 版本：基于 key 缓存，支持高效增删和重排。
+ */
+export function repeat<T>(
+  list: StoreNode<T[]>,
+  renderFn: (item: StoreNode<T>, index: number) => Node,
+  keyFn?: (item: T, index: number) => PropertyKey,
+): Renderable
+export function repeat<T>(
+  list: MaybeSignal<T[]>,
+  renderFn: (item: T, index: number) => Node,
+  keyFn?: (item: T, index: number) => PropertyKey,
+): Renderable
+export function repeat<T>(
+  list: MaybeSignal<T[]>,
+  renderFn:
+    | ((item: StoreNode<T>, index: number) => Node)
+    | ((item: T, index: number) => Node),
+  keyFn: (item: T, index: number) => PropertyKey = (_, i) => i,
+): Renderable {
+  if (!isSignal(list)) {
+    return list.map((item, i) =>
+      (renderFn as (item: T, index: number) => Node)(item, i),
+    )
+  }
+
+  // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
+  type Entry = { dispose: VoidFunction; node: Node }
+
+  // StoreNode：基于索引缓存，依赖 Store 路径自动响应属性变化
+  if (isStoreNode(list)) {
+    const storeList = list as unknown as StoreNode<T[]>
+    const entries: Entry[] = []
+
+    onCleanup(() => {
+      for (const { dispose } of entries) dispose()
+      entries.length = 0
+    })
+
+    return createComputed<Renderable>(() => {
+      const items = storeList()
+      const newLen = items.length
+      const oldLen = entries.length
+
+      for (let i = newLen; i < oldLen; i++) {
+        entries[i].dispose()
+      }
+      entries.length = Math.min(oldLen, newLen)
+
+      for (let i = oldLen; i < newLen; i++) {
+        const idx = i
+        const entry = createRoot((dispose) => {
+          const itemStore = (
+            storeList as unknown as Record<number, StoreNode<T>>
+          )[idx]
+          const node = (
+            renderFn as (item: StoreNode<T>, index: number) => Node
+          )(itemStore, idx)
+          return { dispose, node }
+        })
+        entries.push(entry)
+      }
+
+      return entries.map((e) => e.node)
+    })
+  }
+
+  // 普通 Signal：基于 key 缓存，支持增删和重排
+  const cache = new Map<PropertyKey, Entry>()
+
+  onCleanup(() => {
+    for (const { dispose } of cache.values()) dispose()
+    cache.clear()
+  })
+
+  return createComputed<Renderable>(() => {
+    const items = list()
+    const usedKeys = new Set<PropertyKey>()
+    const nodes: Node[] = []
+
+    for (let i = 0; i < items.length; i++) {
+      const key = keyFn(items[i], i)
+      usedKeys.add(key)
+
+      const cached = cache.get(key)
+      if (cached) {
+        nodes.push(cached.node)
+      } else {
+        const entry = createRoot((dispose) => {
+          const node = (renderFn as (item: T, index: number) => Node)(
+            items[i],
+            i,
+          )
+          return { dispose, node }
+        })
+        cache.set(key, entry)
+        nodes.push(entry.node)
+      }
+    }
+
+    for (const [key, { dispose }] of cache) {
+      if (!usedKeys.has(key)) {
+        dispose()
+        cache.delete(key)
+      }
+    }
+
+    return nodes
+  })
+}
+
 function active(signal: Signal<Renderable>, nodes: Node[]) {
   let initial = true
   createEffect(() => {
@@ -73,6 +264,20 @@ function active(signal: Signal<Renderable>, nodes: Node[]) {
       }
     }
   })
+}
+
+function applyAttr(
+  el: Element,
+  name: string,
+  value: boolean | null | string | undefined,
+): void {
+  if (value == null || value === false) {
+    el.removeAttribute(name)
+  } else if (value === true) {
+    el.setAttribute(name, '')
+  } else {
+    el.setAttribute(name, value)
+  }
 }
 
 /**
