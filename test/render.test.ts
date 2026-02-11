@@ -4,7 +4,7 @@ import {
   batch,
   createComputed,
   createEffect,
-  createRoot,
+  createScope,
   createStore,
 } from '../src/reactive'
 import {
@@ -561,7 +561,7 @@ describe('on', () => {
   test('注册事件监听器', () => {
     const el = document.createElement('button')
     let clicked = false
-    createRoot(() => {
+    createScope(() => {
       on(el, 'click', () => {
         clicked = true
       })
@@ -573,7 +573,7 @@ describe('on', () => {
   test('作用域销毁后自动移除监听', () => {
     const el = document.createElement('button')
     let count = 0
-    createRoot((dispose) => {
+    createScope((dispose) => {
       on(el, 'click', () => {
         count++
       })
@@ -856,7 +856,7 @@ describe('repeat', () => {
       const store = createStore(0)
       let innerCount = 0
 
-      createRoot(() => {
+      createScope(() => {
         createEffect(() => {
           store()
           innerCount++
@@ -872,7 +872,7 @@ describe('repeat', () => {
       const store = createStore(0)
       let count = 0
 
-      createRoot((dispose) => {
+      createScope((dispose) => {
         createEffect(() => {
           store()
           count++

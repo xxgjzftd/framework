@@ -3,15 +3,14 @@ import { describe, expect, test, vi } from 'vitest'
 import type { Computed, Observer } from '../src/reactive'
 
 import {
-  ActiveObserver,
   batch,
   BatchedObservers,
   CHILDREN,
-  cleanObserver,
   createComputed,
   createEffect,
   createObserver,
   createStore,
+  dispose,
   flushObservers,
   isComputed,
   isObserver,
@@ -23,6 +22,7 @@ import {
   SIGNALS,
   syncObserver,
   track,
+  TrackingObserver,
   trigger,
   untrack,
 } from '../src/reactive'
@@ -378,7 +378,7 @@ describe('cleanObserver', () => {
     })
     runObserver(observer)
     expect(store[OBSERVERS]?.has(observer)).toBe(true)
-    cleanObserver(observer)
+    dispose(observer)
     expect(store[OBSERVERS]?.has(observer)).toBe(false)
   })
 
@@ -389,7 +389,7 @@ describe('cleanObserver', () => {
     })
     runObserver(observer)
     expect(observer[SIGNALS]).not.toBeNull()
-    cleanObserver(observer)
+    dispose(observer)
     expect(observer[SIGNALS]).toBeNull()
   })
 
@@ -398,7 +398,7 @@ describe('cleanObserver', () => {
       /* empty */
     })
     expect(() => {
-      cleanObserver(observer)
+      dispose(observer)
     }).not.toThrow()
   })
 
@@ -412,7 +412,7 @@ describe('cleanObserver', () => {
     runObserver(observer)
     expect(cleanup1).not.toHaveBeenCalled()
     expect(cleanup2).not.toHaveBeenCalled()
-    cleanObserver(observer)
+    dispose(observer)
     expect(cleanup1).toHaveBeenCalledTimes(1)
     expect(cleanup2).toHaveBeenCalledTimes(1)
   })
@@ -425,7 +425,7 @@ describe('cleanObserver', () => {
     })
     runObserver(observer)
     expect(observer.cleanups).not.toBeNull()
-    cleanObserver(observer)
+    dispose(observer)
     expect(observer.cleanups).toBeNull()
   })
 
@@ -440,7 +440,7 @@ describe('cleanObserver', () => {
     batch(() => {
       store(2)
       expect(observer.state).toBe(ObserverState.STALE)
-      cleanObserver(observer)
+      dispose(observer)
       expect(observer.state).toBe(ObserverState.SYNCED)
     })
   })
@@ -467,28 +467,28 @@ describe('runObserver', () => {
     expect(store2[OBSERVERS]?.has(observer)).toBe(true)
   })
 
-  test('正确设置和恢复 ActiveObserver', () => {
-    expect(ActiveObserver).toBe(null)
+  test('正确设置和恢复 TrackingObserver', () => {
+    expect(TrackingObserver).toBe(null)
     let capturedObserver: unknown = null
     const observer = createObserver(() => {
-      capturedObserver = ActiveObserver
+      capturedObserver = TrackingObserver
     })
     runObserver(observer)
     expect(capturedObserver).toBe(observer)
-    expect(ActiveObserver).toBe(null)
+    expect(TrackingObserver).toBe(null)
   })
 
-  test('嵌套 observer 执行时正确恢复 ActiveObserver', () => {
+  test('嵌套 observer 执行时正确恢复 TrackingObserver', () => {
     const outerStore = createStore('outer')
     const innerStore = createStore('inner')
     let outerObserverRef: unknown = null
     let innerObserverRef: unknown = null
 
     const outerObserver = createObserver(() => {
-      outerObserverRef = ActiveObserver
+      outerObserverRef = TrackingObserver
       outerStore()
       const innerObserver = createObserver(() => {
-        innerObserverRef = ActiveObserver
+        innerObserverRef = TrackingObserver
         innerStore()
       })
       runObserver(innerObserver)
@@ -497,18 +497,18 @@ describe('runObserver', () => {
 
     expect(outerObserverRef).toBe(outerObserver)
     expect(innerObserverRef).not.toBe(outerObserver)
-    expect(ActiveObserver).toBe(null)
+    expect(TrackingObserver).toBe(null)
   })
 
-  test('observer 抛出错误时正确恢复 ActiveObserver', () => {
-    expect(ActiveObserver).toBe(null)
+  test('observer 抛出错误时正确恢复 TrackingObserver', () => {
+    expect(TrackingObserver).toBe(null)
     const observer = createObserver(() => {
       throw new Error('test error')
     })
     expect(() => {
       runObserver(observer)
     }).toThrow('test error')
-    expect(ActiveObserver).toBe(null)
+    expect(TrackingObserver).toBe(null)
   })
 })
 
@@ -812,15 +812,15 @@ describe('untrack', () => {
     expect(result).toBe('hello')
   })
 
-  test('untrack 后恢复 ActiveObserver', () => {
+  test('untrack 后恢复 TrackingObserver', () => {
     let innerObserver: unknown = null
     let outerObserver: unknown = null
     const store = createStore(1)
 
     const observer = createObserver(() => {
-      outerObserver = ActiveObserver
+      outerObserver = TrackingObserver
       untrack(() => {
-        innerObserver = ActiveObserver
+        innerObserver = TrackingObserver
       })
       store()
     })
@@ -847,21 +847,21 @@ describe('untrack', () => {
     expect(runCount).toBe(2)
   })
 
-  test('untrack 抛出异常时正确恢复 ActiveObserver', () => {
+  test('untrack 抛出异常时正确恢复 TrackingObserver', () => {
     let capturedObserver: unknown = null
     const observer = createObserver(() => {
-      capturedObserver = ActiveObserver
+      capturedObserver = TrackingObserver
       expect(() => {
         untrack(() => {
-          expect(ActiveObserver).toBe(null)
+          expect(TrackingObserver).toBe(null)
           throw new Error('test error')
         })
       }).toThrow('test error')
-      expect(ActiveObserver).toBe(observer)
+      expect(TrackingObserver).toBe(observer)
     })
     runObserver(observer)
     expect(capturedObserver).toBe(observer)
-    expect(ActiveObserver).toBe(null)
+    expect(TrackingObserver).toBe(null)
   })
 })
 
@@ -873,7 +873,7 @@ describe('onCleanup', () => {
     })
     runObserver(observer)
     expect(cleanup).not.toHaveBeenCalled()
-    cleanObserver(observer)
+    dispose(observer)
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
 
@@ -898,11 +898,11 @@ describe('onCleanup', () => {
       onCleanup(() => order.push(3))
     })
     runObserver(observer)
-    cleanObserver(observer)
+    dispose(observer)
     expect(order).toEqual([1, 2, 3])
   })
 
-  test('onCleanup 在 ActiveObserver 外调用不做任何操作', () => {
+  test('onCleanup 在 ActiveScope 外调用不做任何操作', () => {
     expect(() => {
       onCleanup(() => {
         /* empty */
@@ -1181,7 +1181,7 @@ describe('Observer 父子关系', () => {
     })
     runObserver(parentObserver)
     expect(cleanup).not.toHaveBeenCalled()
-    cleanObserver(parentObserver)
+    dispose(parentObserver)
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
 

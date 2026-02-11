@@ -1,7 +1,7 @@
 import {
   createComputed,
   createEffect,
-  createRoot,
+  createScope,
   isSignal,
   isStoreNode,
   onCleanup,
@@ -189,7 +189,7 @@ export function repeat<T>(
 
       for (let i = oldLen; i < newLen; i++) {
         const idx = i
-        const entry = createRoot((dispose) => {
+        const entry = createScope((dispose) => {
           const itemStore = (
             storeList as unknown as Record<number, StoreNode<T>>
           )[idx]
@@ -226,7 +226,7 @@ export function repeat<T>(
       if (cached) {
         nodes.push(cached.node)
       } else {
-        const entry = createRoot((dispose) => {
+        const entry = createScope((dispose) => {
           const node = (renderFn as (item: T, index: number) => Node)(
             items[i],
             i,

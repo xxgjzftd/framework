@@ -34,27 +34,14 @@ export type ComputedGetter<P, N extends P = P> = (prev: P) => N
 
 export type Getter<V> = () => V
 
-export interface Observer {
+/**
+ * 观察者 (Observer)，扩展 Scope 以支持响应式追踪。
+ */
+export interface Observer extends Scope {
   /**
    * 副作用函数，用于收集依赖。
    */
   callback: VoidFunction
-  /**
-   * 嵌套的子观察者。
-   */
-  children: null | Set<Observer>
-  /**
-   * 在下次执行前或销毁时运行的清理函数。
-   */
-  cleanups: null | VoidFunction[]
-  /**
-   * 观察者在嵌套树中的深度，用于优化更新。
-   */
-  level: number
-  /**
-   * 父观察者。
-   */
-  parent?: Observer
   /**
    * 此观察者依赖的信号 (Signal) 集合。
    */
@@ -63,6 +50,28 @@ export interface Observer {
    * 当前状态 (`SYNCED`, `STALE`, `UNRESOLVED`)。
    */
   state: ObserverState
+}
+
+/**
+ * 作用域 (Scope)，用于管理子作用域和清理函数的所有权容器。
+ */
+export interface Scope {
+  /**
+   * 嵌套的子作用域。
+   */
+  children: null | Set<Scope>
+  /**
+   * 在销毁时运行的清理函数。
+   */
+  cleanups: null | VoidFunction[]
+  /**
+   * 作用域在嵌套树中的深度。
+   */
+  level: number
+  /**
+   * 父作用域。
+   */
+  parent?: Scope
 }
 
 export type Setter<V> = (value: ((value: V) => V) | V) => void
@@ -204,9 +213,19 @@ function createStoreInternal(
 }
 
 /**
- * 当前正在执行的观察者。
+ * 当前活跃的作用域，用于所有权管理和清理函数注册。
  */
-export let ActiveObserver: null | Observer = null
+export let ActiveScope: null | Scope = null
+
+/**
+ * 当前正在追踪依赖的观察者。
+ */
+export let TrackingObserver: null | Observer = null
+
+/**
+ * @deprecated 请使用 `ActiveScope` 和 `TrackingObserver`。
+ */
+export { ActiveScope as ActiveObserver }
 
 /**
  * 在 `batch` 期间收集的待运行观察者。
@@ -232,32 +251,40 @@ export function batch<T>(callback: () => T): T {
 }
 
 /**
- * 清理观察者，断开其与所有信号的连接并执行清理函数。
+ * 销毁作用域，递归清理子作用域并执行清理函数。
+ * 如果是观察者，还会断开其与所有信号的连接。
  */
-export function cleanObserver(observer: Observer): void {
-  if (observer.children) {
-    for (const child of observer.children) {
-      cleanObserver(child)
+export function dispose(scope: Scope): void {
+  if (scope.children) {
+    for (const child of scope.children) {
+      dispose(child)
     }
-    observer.children = null
+    scope.children = null
   }
 
-  if (observer[SIGNALS]) {
-    for (const store of observer[SIGNALS]) {
-      store[OBSERVERS]?.delete(observer)
+  // 只有 Observer 才需要清理信号依赖
+  if (isObserver(scope)) {
+    if (scope[SIGNALS]) {
+      for (const signal of scope[SIGNALS]) {
+        signal[OBSERVERS]?.delete(scope)
+      }
+      scope[SIGNALS] = null
     }
-    observer[SIGNALS] = null
+    scope.state = ObserverState.SYNCED
   }
 
-  if (observer.cleanups) {
-    for (const cleanup of observer.cleanups) {
+  if (scope.cleanups) {
+    for (const cleanup of scope.cleanups) {
       cleanup()
     }
-    observer.cleanups = null
+    scope.cleanups = null
   }
-
-  observer.state = ObserverState.SYNCED
 }
+
+/**
+ * @deprecated 请使用 `dispose`。
+ */
+export const cleanObserver = dispose
 
 /**
  * 创建计算属性 (Computed)。
@@ -326,41 +353,43 @@ export function createObserver(callback: VoidFunction): Observer {
     [SIGNALS]: null,
     state: ObserverState.STALE,
   }
-  if (ActiveObserver) {
-    observer.parent = ActiveObserver
-    observer.level = ActiveObserver.level + 1
-    ActiveObserver.children = ActiveObserver.children ?? new Set()
-    ActiveObserver.children.add(observer)
+  if (ActiveScope) {
+    observer.parent = ActiveScope
+    observer.level = ActiveScope.level + 1
+    ActiveScope.children = ActiveScope.children ?? new Set()
+    ActiveScope.children.add(observer)
   }
   return observer
 }
 
 /**
- * 创建一个隔离的响应式作用域。
+ * 创建一个隔离的作用域。
  *
  * 在 `fn` 内部创建的所有 Effect 和 Computed 都归属于此作用域。
- * 调用 `dispose` 会递归清理所有子观察者。
+ * 调用 `dispose` 会递归清理所有子作用域和观察者。
  */
-export function createRoot<T>(fn: (dispose: VoidFunction) => T): T {
-  const prevActive = ActiveObserver
-  const scope: Observer = {
-    // eslint-disable-next-line @typescript-eslint/no-empty-function
-    callback: () => {},
+export function createScope<T>(fn: (dispose: VoidFunction) => T): T {
+  const prevScope = ActiveScope
+  const scope: Scope = {
     children: null,
     cleanups: null,
-    level: prevActive ? prevActive.level + 1 : 0,
-    [SIGNALS]: null,
-    state: ObserverState.SYNCED,
+    level: prevScope ? prevScope.level + 1 : 0,
+    parent: prevScope ?? undefined,
   }
-  ActiveObserver = scope
+  ActiveScope = scope
   try {
     return fn(() => {
-      cleanObserver(scope)
+      dispose(scope)
     })
   } finally {
-    ActiveObserver = prevActive
+    ActiveScope = prevScope
   }
 }
+
+/**
+ * @deprecated 请使用 `createScope`。
+ */
+export const createRoot = createScope
 
 /**
  * 在 `batch` 上下文中同步（执行）一批观察者。
@@ -392,11 +421,11 @@ export function isStoreNode(value: unknown): value is StoreNode<unknown> {
 }
 
 /**
- * 注册一个在观察者下次执行前运行的清理函数。
+ * 注册一个在作用域销毁时运行的清理函数。
  */
 export function onCleanup(cleanup: VoidFunction): void {
-  if (ActiveObserver) {
-    ;(ActiveObserver.cleanups ?? (ActiveObserver.cleanups = [])).push(cleanup)
+  if (ActiveScope) {
+    ;(ActiveScope.cleanups ?? (ActiveScope.cleanups = [])).push(cleanup)
   }
 }
 
@@ -404,13 +433,16 @@ export function onCleanup(cleanup: VoidFunction): void {
  * 执行观察者的回调，并在此期间收集依赖。
  */
 export function runObserver(observer: Observer): void {
-  cleanObserver(observer)
-  const prevActiveObserver = ActiveObserver
-  ActiveObserver = observer
+  dispose(observer)
+  const prevScope = ActiveScope
+  const prevTracking = TrackingObserver
+  ActiveScope = observer
+  TrackingObserver = observer
   try {
     observer.callback()
   } finally {
-    ActiveObserver = prevActiveObserver
+    ActiveScope = prevScope
+    TrackingObserver = prevTracking
   }
 }
 
@@ -423,9 +455,13 @@ export function runObserver(observer: Observer): void {
 export function syncObserver(observer: Observer): void {
   if (observer.state === ObserverState.SYNCED) return
 
-  const ancestors = [observer]
+  const ancestors: Observer[] = [observer]
   let parent = observer.parent
-  while (parent && parent.state !== ObserverState.SYNCED) {
+  while (
+    parent &&
+    isObserver(parent) &&
+    parent.state !== ObserverState.SYNCED
+  ) {
     ancestors.push(parent)
     parent = parent.parent
   }
@@ -456,7 +492,7 @@ export function syncObserver(observer: Observer): void {
         const current = queue[i++]
 
         let level = current.level
-        let ancestorOfCurrent: Observer = current
+        let ancestorOfCurrent: Scope = current
         while (level > ancestor.level) {
           // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
           ancestorOfCurrent = ancestorOfCurrent.parent!
@@ -490,15 +526,15 @@ export function syncObserver(observer: Observer): void {
 }
 
 /**
- * 跟踪一个信号。如果存在 `ActiveObserver`，则建立依赖关系。
+ * 跟踪一个信号。如果存在 `TrackingObserver`，则建立依赖关系。
  */
 export function track(signal: Signal<unknown>): void {
-  if (ActiveObserver) {
+  if (TrackingObserver) {
     const observers = signal[OBSERVERS] ?? (signal[OBSERVERS] = new Set())
-    observers.add(ActiveObserver)
+    observers.add(TrackingObserver)
 
     const signals =
-      ActiveObserver[SIGNALS] ?? (ActiveObserver[SIGNALS] = new Set())
+      TrackingObserver[SIGNALS] ?? (TrackingObserver[SIGNALS] = new Set())
     signals.add(signal)
 
     const parent = (signal as StoreNode<unknown>)[PARENT]
@@ -566,11 +602,11 @@ export function trigger(signal: Signal<unknown>): void {
  * 在一个非追踪的上下文中执行函数，期间读取的信号不会成为依赖。
  */
 export function untrack<T>(callback: () => T): T {
-  const prevActiveObserver = ActiveObserver
-  ActiveObserver = null
+  const prevTracking = TrackingObserver
+  TrackingObserver = null
   try {
     return callback()
   } finally {
-    ActiveObserver = prevActiveObserver
+    TrackingObserver = prevTracking
   }
 }
