@@ -253,6 +253,8 @@ export function batch<T>(callback: () => T): T {
 /**
  * 销毁作用域，递归清理子作用域并执行清理函数。
  * 如果是观察者，还会断开其与所有信号的连接。
+ *
+ * @param scope 要销毁的作用域或观察者
  */
 export function dispose(scope: Scope): void {
   if (scope.children) {
@@ -365,22 +367,44 @@ export function createObserver(callback: VoidFunction): Observer {
 /**
  * 创建一个隔离的作用域。
  *
- * 在 `fn` 内部创建的所有 Effect 和 Computed 都归属于此作用域。
- * 调用 `dispose` 会递归清理所有子作用域和观察者。
+ * 作用域用于管理 Effect、Computed 和清理函数的生命周期。
+ * 需要配合 `runWithScope` 函数使用，在指定作用域内执行代码。
+ *
+ * @example
+ * ```ts
+ * const scope = createScope()
+ * const result = runWithScope(scope, () => {
+ *   createEffect(() => console.log('running'))
+ *   return 'done'
+ * })
+ * // 销毁作用域及其中所有资源
+ * dispose(scope)
+ * ```
  */
-export function createScope<T>(fn: (dispose: VoidFunction) => T): T {
-  const prevScope = ActiveScope
-  const scope: Scope = {
+export function createScope(): Scope {
+  return {
     children: null,
     cleanups: null,
-    level: prevScope ? prevScope.level + 1 : 0,
-    parent: prevScope ?? undefined,
+    level: ActiveScope ? ActiveScope.level + 1 : 0,
+    parent: ActiveScope ?? undefined,
   }
+}
+
+/**
+ * 在指定作用域内执行函数。
+ *
+ * 在执行期间，所有创建的 Effect、Computed 和 onCleanup 注册的函数
+ * 都会归属于该作用域。执行结束后自动恢复原来的作用域。
+ *
+ * @param scope 要在其内执行的目标作用域
+ * @param fn 要执行的函数
+ * @returns 函数的返回值
+ */
+export function runWithScope<T>(scope: Scope, fn: () => T): T {
+  const prevScope = ActiveScope
   ActiveScope = scope
   try {
-    return fn(() => {
-      dispose(scope)
-    })
+    return fn()
   } finally {
     ActiveScope = prevScope
   }

@@ -2,9 +2,11 @@ import {
   createComputed,
   createEffect,
   createScope,
+  dispose,
   isSignal,
   isStoreNode,
   onCleanup,
+  runWithScope,
   type Signal,
   type StoreNode,
   untrack,
@@ -189,16 +191,22 @@ export function repeat<T>(
 
       for (let i = oldLen; i < newLen; i++) {
         const idx = i
-        const entry = createScope((dispose) => {
+        const entry = createScope()
+        const result = runWithScope(entry, () => {
           const itemStore = (
             storeList as unknown as Record<number, StoreNode<T>>
           )[idx]
           const node = (
             renderFn as (item: StoreNode<T>, index: number) => Node
           )(itemStore, idx)
-          return { dispose, node }
+          return {
+            dispose: () => {
+              dispose(entry)
+            },
+            node,
+          }
         })
-        entries.push(entry)
+        entries.push(result)
       }
 
       return entries.map((e) => e.node)
@@ -226,15 +234,21 @@ export function repeat<T>(
       if (cached) {
         nodes.push(cached.node)
       } else {
-        const entry = createScope((dispose) => {
+        const entry = createScope()
+        const result = runWithScope(entry, () => {
           const node = (renderFn as (item: T, index: number) => Node)(
             items[i],
             i,
           )
-          return { dispose, node }
+          return {
+            dispose: () => {
+              dispose(entry)
+            },
+            node,
+          }
         })
-        cache.set(key, entry)
-        nodes.push(entry.node)
+        cache.set(key, result)
+        nodes.push(result.node)
       }
     }
 

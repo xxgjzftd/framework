@@ -6,6 +6,8 @@ import {
   createEffect,
   createScope,
   createStore,
+  dispose,
+  runWithScope,
 } from '../src/reactive'
 import {
   attr,
@@ -561,7 +563,8 @@ describe('on', () => {
   test('注册事件监听器', () => {
     const el = document.createElement('button')
     let clicked = false
-    createScope(() => {
+    const scope = createScope()
+    runWithScope(scope, () => {
       on(el, 'click', () => {
         clicked = true
       })
@@ -573,15 +576,15 @@ describe('on', () => {
   test('作用域销毁后自动移除监听', () => {
     const el = document.createElement('button')
     let count = 0
-    createScope((dispose) => {
+    const scope = createScope()
+    runWithScope(scope, () => {
       on(el, 'click', () => {
         count++
       })
       el.click()
       expect(count).toBe(1)
-
-      dispose()
     })
+    dispose(scope)
     el.click()
     expect(count).toBe(1)
   })
@@ -856,7 +859,8 @@ describe('repeat', () => {
       const store = createStore(0)
       let innerCount = 0
 
-      createScope(() => {
+      const scope = createScope()
+      runWithScope(scope, () => {
         createEffect(() => {
           store()
           innerCount++
@@ -872,15 +876,15 @@ describe('repeat', () => {
       const store = createStore(0)
       let count = 0
 
-      createScope((dispose) => {
+      const scope = createScope()
+      runWithScope(scope, () => {
         createEffect(() => {
           store()
           count++
         })
         expect(count).toBe(1)
-
-        dispose()
       })
+      dispose(scope)
 
       store(1)
       // dispose 后 effect 不再触发
