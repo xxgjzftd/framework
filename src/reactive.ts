@@ -424,8 +424,11 @@ export function runObserver(observer: Observer): void {
   dispose(observer)
   const prevTrackingObserver = TrackingObserver
   TrackingObserver = observer
-  runWithScope(observer, observer.callback)
-  TrackingObserver = prevTrackingObserver
+  try {
+    runWithScope(observer, observer.callback)
+  } finally {
+    TrackingObserver = prevTrackingObserver
+  }
 }
 
 /**
