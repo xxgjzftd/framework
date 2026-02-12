@@ -422,16 +422,10 @@ export function onDispose(disposer: VoidFunction): void {
  */
 export function runObserver(observer: Observer): void {
   dispose(observer)
-  const prevActiveScope = ActiveScope
   const prevTrackingObserver = TrackingObserver
-  ActiveScope = observer
   TrackingObserver = observer
-  try {
-    observer.callback()
-  } finally {
-    ActiveScope = prevActiveScope
-    TrackingObserver = prevTrackingObserver
-  }
+  runWithScope(observer, observer.callback)
+  TrackingObserver = prevTrackingObserver
 }
 
 /**
