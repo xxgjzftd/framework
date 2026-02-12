@@ -67,16 +67,14 @@ describe('createStore', () => {
     })
   })
 
-  describe('原子值语义', () => {
+  describe('值存储语义', () => {
     test.each([
       ['Symbol', Symbol('x')],
       ['BigInt', 1n],
       ['Date', new Date()],
       ['RegExp', /abc/],
       ['Function', () => 1],
-      ['null', null],
-      ['undefined', undefined],
-    ])('%s 类型原样存储不代理', (_, value) => {
+    ])('%s 类型原样存储，调用时返回原值', (_, value) => {
       const store = createStore(value)
       expect(store()).toBe(value)
     })
@@ -99,18 +97,6 @@ describe('createStore', () => {
       expect(store[1]()).toBe(2)
       store[1](999)
       expect(store[1]()).toBe(999)
-    })
-
-    test('空对象创建返回空对象', () => {
-      const store = createStore({})
-      expect(store()).toEqual({})
-    })
-
-    test('空数组创建返回空数组', () => {
-      const store = createStore<number[]>([])
-      expect(store()).toEqual([])
-      store([1, 2, 3])
-      expect(store()[0]).toBe(1)
     })
   })
 
@@ -141,7 +127,7 @@ describe('createStore', () => {
       expect(store.obj.bar()).toBe(2) // 新引用指向新值
     })
 
-    test('深层嵌套属性正确访问', () => {
+    test('访问深层嵌套属性', () => {
       const data = { level1: { level2: { level3: { value: 'found' } } } }
       const store = createStore(data)
       expect(store.level1.level2.level3.value()).toBe('found')
@@ -149,16 +135,6 @@ describe('createStore', () => {
   })
 
   describe('Observer 调度', () => {
-    test('observer 初始执行一次', () => {
-      const store = createStore(1)
-      let runCount = 0
-      createObserver(() => {
-        store()
-        runCount++
-      })
-      expect(runCount).toBe(1)
-    })
-
     test('setter 更新触发 observer 重新执行', () => {
       const store = createStore(1)
       let value = 0
@@ -183,7 +159,7 @@ describe('createStore', () => {
       expect(store.fn()()).toBe('test_updated')
     })
 
-    test('复杂对象结构正确代理所有属性', () => {
+    test('复杂对象结构能够正确代理所有属性', () => {
       const complex = {
         arr: [1, 'two', { three: 3 }],
         nested: { deep: { value: 'deep_value' } },

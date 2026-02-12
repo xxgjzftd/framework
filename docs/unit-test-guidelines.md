@@ -434,18 +434,18 @@ test('RegExp 对象支持', () => {
 
 上面 4 个测试的真正契约是：
 
-> **非 plain object 的值是原样透传，不做代理**
+> **任何类型的值都会被包装为 StoreNode 代理，但值本身原样存储，调用时返回原值**
 
 ```typescript
 // ✅ 契约型测试
-describe('原子值语义', () => {
+describe('值存储语义', () => {
   test.each([
     ['Symbol', Symbol('x')],
     ['BigInt', 1n],
     ['Date', new Date()],
     ['RegExp', /abc/],
     ['Function', () => 1],
-  ])('%s 类型原样存储不代理', (_, value) => {
+  ])('%s 类型原样存储，调用时返回原值', (_, value) => {
     const store = createStore(value)
     expect(store()).toBe(value)
   })
