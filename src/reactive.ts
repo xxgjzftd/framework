@@ -304,29 +304,39 @@ export function createEffect(callback: VoidFunction): Observer {
  * 创建一个观察者 (Observer)。
  */
 export function createObserver(callback: VoidFunction): Observer {
-  const observer: Observer = {
+  return Object.assign(createScope(), {
     callback,
-    children: null,
-    cleanups: null,
-    level: 0,
-    parent: null,
     [SIGNALS]: null,
     state: ObserverState.STALE,
-  }
-  if (ActiveScope) {
-    observer.parent = ActiveScope
-    observer.level = ActiveScope.level + 1
-    ActiveScope.children = ActiveScope.children ?? new Set()
-    ActiveScope.children.add(observer)
-  }
-  return observer
+  }) as Observer
 }
 
 /**
- * 创建一个隔离的作用域。
+ * 创建一个独立的根作用域，不会被父作用域自动管理。
  *
- * 作用域用于管理子 `Scope` 和清理函数的生命周期。
- * 需要配合 `runWithScope` 函数使用，在指定作用域内执行代码。
+ * 适用于需要手动控制生命周期的场景，如列表渲染中每项独立管理。
+ * 需要配合 `runWithScope` 使用，并手动调用 `dispose` 清理。
+ *
+ * @example
+ * ```ts
+ * const scope = createRootScope()
+ * runWithScope(scope, () => {
+ *   createEffect(() => console.log('running'))
+ * })
+ * // 手动销毁
+ * dispose(scope)
+ * ```
+ */
+export function createRootScope(): Scope {
+  return { children: null, cleanups: null, level: 0, parent: null }
+}
+
+/**
+ * 创建一个子作用域，自动挂载到当前活跃作用域。
+ *
+ * 作用域用于管理子 `Scope` 和清理函数生命周期。
+ * 当父作用域销毁时，子作用域会被自动清理。
+ * 需要配合 `runWithScope` 使用。
  *
  * @example
  * ```ts
@@ -340,12 +350,17 @@ export function createObserver(callback: VoidFunction): Observer {
  * ```
  */
 export function createScope(): Scope {
-  return {
+  const scope: Scope = {
     children: null,
     cleanups: null,
     level: ActiveScope ? ActiveScope.level + 1 : 0,
     parent: ActiveScope,
   }
+  if (ActiveScope) {
+    ActiveScope.children = ActiveScope.children ?? new Set()
+    ActiveScope.children.add(scope)
+  }
+  return scope
 }
 
 /**

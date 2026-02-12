@@ -9,6 +9,7 @@ import {
   createComputed,
   createEffect,
   createObserver,
+  createRootScope,
   createScope,
   createStore,
   dispose,
@@ -1513,5 +1514,82 @@ describe('createScope', () => {
     store(1)
     // dispose 后 effect 不再触发
     expect(count).toBe(1)
+  })
+
+  test('自动挂载到父作用域 children', () => {
+    const parent = createRootScope()
+    runWithScope(parent, () => {
+      const child = createScope()
+      expect(parent.children).not.toBeNull()
+      expect(parent.children?.has(child)).toBe(true)
+      expect(child.parent).toBe(parent)
+    })
+  })
+
+  test('父作用域 dispose 时自动清理子作用域', () => {
+    const store = createStore(0)
+    let count = 0
+
+    const parent = createRootScope()
+    runWithScope(parent, () => {
+      const child = createScope()
+      runWithScope(child, () => {
+        createEffect(() => {
+          store()
+          count++
+        })
+      })
+    })
+
+    expect(count).toBe(1)
+    store(1)
+    expect(count).toBe(2)
+
+    dispose(parent)
+    store(2)
+    // 父作用域 dispose 后子 effect 不再触发
+    expect(count).toBe(2)
+  })
+})
+
+describe('createRootScope', () => {
+  test('创建独立作用域，不挂载到父作用域', () => {
+    const parent = createRootScope()
+    runWithScope(parent, () => {
+      const independent = createRootScope()
+      // 不会被加入父作用域 children
+      expect(parent.children).toBeNull()
+      expect(independent.parent).toBeNull()
+    })
+  })
+
+  test('父作用域 dispose 不影响独立子作用域', () => {
+    const store = createStore(0)
+    let count = 0
+
+    const parent = createRootScope()
+    const independentScope = createRootScope()
+    runWithScope(parent, () => {
+      runWithScope(independentScope, () => {
+        createEffect(() => {
+          store()
+          count++
+        })
+      })
+    })
+
+    expect(count).toBe(1)
+    store(1)
+    expect(count).toBe(2)
+
+    dispose(parent)
+    store(2)
+    // 独立作用域不受父作用域 dispose 影响
+    expect(count).toBe(3)
+
+    dispose(independentScope)
+    store(3)
+    // 手动 dispose 后才停止
+    expect(count).toBe(3)
   })
 })

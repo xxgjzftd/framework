@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest'
 import {
   batch,
   createComputed,
-  createScope,
+  createRootScope,
   createStore,
   dispose,
   runWithScope,
@@ -562,7 +562,7 @@ describe('on', () => {
   test('注册事件监听器', () => {
     const el = document.createElement('button')
     let clicked = false
-    const scope = createScope()
+    const scope = createRootScope()
     runWithScope(scope, () => {
       on(el, 'click', () => {
         clicked = true
@@ -575,7 +575,7 @@ describe('on', () => {
   test('作用域销毁后自动移除监听', () => {
     const el = document.createElement('button')
     let count = 0
-    const scope = createScope()
+    const scope = createRootScope()
     runWithScope(scope, () => {
       on(el, 'click', () => {
         count++
