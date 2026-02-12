@@ -422,15 +422,15 @@ export function onDispose(disposer: VoidFunction): void {
  */
 export function runObserver(observer: Observer): void {
   dispose(observer)
-  const prevScope = ActiveScope
-  const prevTracking = TrackingObserver
+  const prevActiveScope = ActiveScope
+  const prevTrackingObserver = TrackingObserver
   ActiveScope = observer
   TrackingObserver = observer
   try {
     observer.callback()
   } finally {
-    ActiveScope = prevScope
-    TrackingObserver = prevTracking
+    ActiveScope = prevActiveScope
+    TrackingObserver = prevTrackingObserver
   }
 }
 
@@ -445,12 +445,12 @@ export function runObserver(observer: Observer): void {
  * @returns 函数的返回值
  */
 export function runWithScope<T>(scope: Scope, callback: () => T): T {
-  const prevScope = ActiveScope
+  const prevActiveScope = ActiveScope
   ActiveScope = scope
   try {
     return callback()
   } finally {
-    ActiveScope = prevScope
+    ActiveScope = prevActiveScope
   }
 }
 
