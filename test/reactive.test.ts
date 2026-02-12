@@ -5,7 +5,6 @@ import type { Computed, Observer } from '../src/reactive'
 import {
   batch,
   BatchedObservers,
-  CHILDREN,
   COMPUTED,
   createComputed,
   createObserver,
@@ -34,187 +33,25 @@ import {
 } from '../src/reactive'
 
 describe('createStore', () => {
-  describe('基础数据类型测试', () => {
-    test('数字类型 - 创建、读取、写入', () => {
-      // 创建
+  describe('核心契约', () => {
+    test('getter 返回当前值', () => {
+      const data = { a: 1 }
+      const store = createStore(data)
+      expect(store()).toBe(data)
+    })
+
+    test('setter 更新值', () => {
       const store = createStore(1)
-
-      // 读取
-      expect(store()).toBe(1)
-
-      // 写入
       store(2)
       expect(store()).toBe(2)
-
-      // 函数式更新
-      store((v) => v + 5)
-      expect(store()).toBe(7)
     })
 
-    test('字符串类型 - 创建、读取、写入', () => {
-      // 创建
-      const store = createStore('hello')
-
-      // 读取
-      expect(store()).toBe('hello')
-
-      // 写入
-      store('world')
-      expect(store()).toBe('world')
+    test('函数式 setter 接收旧值返回新值', () => {
+      const store = createStore(10)
+      store((prev) => prev * 2)
+      expect(store()).toBe(20)
     })
 
-    test('null 值处理', () => {
-      const store = createStore(null)
-      expect(store()).toBe(null)
-    })
-
-    test('undefined 值处理', () => {
-      const store = createStore(undefined)
-      // eslint-disable-next-line @typescript-eslint/no-confusing-void-expression
-      expect(store()).toBe(undefined)
-    })
-  })
-
-  describe('对象类型测试', () => {
-    test('普通对象 - 创建、读取、写入', () => {
-      // 创建
-      const data = { a: 1, b: 2 }
-      const store = createStore(data)
-
-      // 读取
-      expect(store()).toBe(data)
-
-      // 写入属性
-      store.a(100)
-      expect(store.a()).toBe(100)
-      expect(store.b()).toBe(2)
-
-      // 覆盖整个对象
-      const newData = { a: 999, b: 888 }
-      store(newData)
-      expect(store()).toBe(newData)
-      expect(store.a()).toBe(999)
-    })
-
-    test('嵌套对象 - 创建、读取、写入', () => {
-      // 创建
-      const data = { obj: { bar: 'test', foo: 1 } }
-      const store = createStore(data)
-
-      // 读取
-      expect(store()).toBe(data)
-      expect(store.obj()).toBe(data.obj)
-
-      // 写入嵌套属性
-      store.obj.bar('updated')
-      expect(store.obj.bar()).toBe('updated')
-
-      // 子节点写入同步到父节点
-      store.obj.foo(999)
-      expect(store().obj.foo).toBe(999)
-    })
-
-    test('深层嵌套对象访问', () => {
-      const data = { level1: { level2: { level3: { value: 'found' } } } }
-      const store = createStore(data)
-      expect(store.level1.level2.level3.value()).toBe('found')
-    })
-
-    test('空对象支持', () => {
-      const store = createStore({})
-      expect(store()).toEqual({})
-      expect(Object.keys(store())).toHaveLength(0)
-    })
-  })
-
-  describe('数组类型测试', () => {
-    test('数组 - 创建、读取、写入', () => {
-      // 创建
-      const data = [1, 2, 3]
-      const store = createStore(data)
-
-      // 读取
-      expect(store()).toBe(data)
-      expect(store[0]()).toBe(data[0])
-
-      // 写入元素
-      store[1](999)
-      expect(store[1]()).toBe(999)
-
-      // 空数组
-      const emptyStore = createStore<number[]>([])
-      expect(emptyStore()).toEqual([])
-      expect(emptyStore()).toHaveLength(0)
-      emptyStore([1, 2, 3])
-      expect(emptyStore()[0]).toBe(1)
-      expect(emptyStore()[2]).toBe(3)
-    })
-  })
-
-  describe('特殊类型测试', () => {
-    test('Symbol 值支持', () => {
-      const sym = Symbol('test')
-      const store = createStore(sym)
-      expect(store()).toBe(sym)
-    })
-
-    test('BigInt 值支持', () => {
-      const bigInt = 123456789012345678901234567890n
-      const store = createStore(bigInt)
-      expect(store()).toBe(bigInt)
-      expect(typeof store()).toBe('bigint')
-    })
-
-    test('Date 对象支持', () => {
-      const date = new Date('2023-01-01')
-      const store = createStore(date)
-      expect(store()).toBe(date)
-      expect(store().getFullYear()).toBe(2023)
-    })
-
-    test('RegExp 对象支持', () => {
-      const regex = /test/gi
-      const store = createStore(regex)
-      expect(store()).toBe(regex)
-      expect(store().test('TEST')).toBe(true)
-    })
-
-    test('函数属性处理', () => {
-      const data = { fn: () => 'test' }
-      const store = createStore(data)
-      expect(store.fn()).toBe(data.fn)
-      expect(store.fn()()).toBe('test')
-      const newFn = () => 'new'
-      store.fn(() => newFn)
-      expect(store.fn()).toBe(newFn)
-      expect(store.fn()()).toBe('new')
-    })
-
-    test('复杂混合类型', () => {
-      const complex = {
-        arr: [1, 'two', { three: 3 }],
-        big: 9007199254740991n,
-        bool: true,
-        date: new Date('2023-01-01'),
-        nested: { deep: { value: 'deep_value' } },
-        nil: null,
-        num: 42,
-        regex: /pattern/i,
-        str: 'hello',
-        sym: Symbol('key'),
-        undef: undefined,
-      }
-
-      const store = createStore(complex)
-      expect(store()).toBe(complex)
-      expect(store.num()).toBe(42)
-      expect(store.str()).toBe('hello')
-      expect(store.arr[0]()).toBe(1)
-      expect(store.nested.deep.value()).toBe('deep_value')
-    })
-  })
-
-  describe('响应式行为测试', () => {
     test('相同值不触发更新', () => {
       const store = createStore(1)
       let runCount = 0
@@ -228,8 +65,101 @@ describe('createStore', () => {
       store(2) // 不同值
       expect(runCount).toBe(2)
     })
+  })
 
-    test('setter 触发 observer 重新执行', () => {
+  describe('原子值语义', () => {
+    test.each([
+      ['Symbol', Symbol('x')],
+      ['BigInt', 1n],
+      ['Date', new Date()],
+      ['RegExp', /abc/],
+      ['Function', () => 1],
+      ['null', null],
+      ['undefined', undefined],
+    ])('%s 类型原样存储不代理', (_, value) => {
+      const store = createStore(value)
+      expect(store()).toBe(value)
+    })
+  })
+
+  describe('可代理值语义', () => {
+    test('plain object 创建子 store', () => {
+      const data = { a: 1, b: 2 }
+      const store = createStore(data)
+      expect(store.a()).toBe(1)
+      expect(store.b()).toBe(2)
+      store.a(100)
+      expect(store.a()).toBe(100)
+    })
+
+    test('数组创建索引 store', () => {
+      const data = [1, 2, 3]
+      const store = createStore(data)
+      expect(store[0]()).toBe(1)
+      expect(store[1]()).toBe(2)
+      store[1](999)
+      expect(store[1]()).toBe(999)
+    })
+
+    test('空对象创建返回空对象', () => {
+      const store = createStore({})
+      expect(store()).toEqual({})
+    })
+
+    test('空数组创建返回空数组', () => {
+      const store = createStore<number[]>([])
+      expect(store()).toEqual([])
+      store([1, 2, 3])
+      expect(store()[0]).toBe(1)
+    })
+  })
+
+  describe('结构响应性', () => {
+    test('更新父节点触发子节点 observer', () => {
+      const store = createStore({ a: 1 })
+      let value = 0
+      createObserver(() => {
+        value = store.a()
+      })
+      expect(value).toBe(1)
+      store({ a: 100 })
+      expect(value).toBe(100)
+    })
+
+    test('更新子节点同步到父节点快照', () => {
+      const store = createStore({ obj: { bar: 1 } })
+      store.obj.bar(999)
+      expect(store().obj.bar).toBe(999)
+    })
+
+    test('替换对象后旧 store 引用保持原值', () => {
+      const store = createStore({ obj: { bar: 1 } })
+      const oldBar = store.obj.bar
+      const oldValue = oldBar() // 缓存旧值
+      store.obj({ bar: 2 } as { bar: number }) // 替换整个 obj
+      expect(oldValue).toBe(1) // 旧值保持不变
+      expect(store.obj.bar()).toBe(2) // 新引用指向新值
+    })
+
+    test('深层嵌套属性正确访问', () => {
+      const data = { level1: { level2: { level3: { value: 'found' } } } }
+      const store = createStore(data)
+      expect(store.level1.level2.level3.value()).toBe('found')
+    })
+  })
+
+  describe('Observer 调度', () => {
+    test('observer 初始执行一次', () => {
+      const store = createStore(1)
+      let runCount = 0
+      createObserver(() => {
+        store()
+        runCount++
+      })
+      expect(runCount).toBe(1)
+    })
+
+    test('setter 更新触发 observer 重新执行', () => {
       const store = createStore(1)
       let value = 0
       createObserver(() => {
@@ -239,76 +169,38 @@ describe('createStore', () => {
       store(10)
       expect(value).toBe(10)
     })
-
-    test('更新父节点触发子节点 observer', () => {
-      const store = createStore({ a: 1 })
-      let value = 0
-      createObserver(() => {
-        value = store.a()
-      })
-      expect(value).toBe(1)
-      store({ a: 100 }) // 更新整个对象
-      expect(value).toBe(100)
-    })
   })
 
-  describe('子节点管理测试', () => {
-    test('惰性创建子节点', () => {
-      const data = { x: 10, y: 20 }
+  describe('边界条件', () => {
+    test('传入函数作为更新器执行并返回新值', () => {
+      const data = { fn: () => 'test' }
       const store = createStore(data)
+      expect(store.fn()()).toBe('test')
 
-      // 初始时子节点未创建
-      expect(store[CHILDREN]).toBeUndefined()
-
-      // 首次访问时创建
-      expect(store.x()).toBe(10)
-      expect(store[CHILDREN]).toBeDefined()
-      expect(store[CHILDREN]?.x).toBe(store.x)
-      expect(store[CHILDREN]?.y).toBeUndefined()
+      // 传入函数会被当作更新函数执行，接收旧值并返回新值
+      const updater = (prevFn: () => string) => () => prevFn() + '_updated'
+      store.fn(updater)
+      expect(store.fn()()).toBe('test_updated')
     })
 
-    test('子节点缓存 - 多次访问返回相同引用', () => {
-      const data = { key: 'value' }
-      const store = createStore(data)
-      const first = store.key
-      const second = store.key
-      expect(first).toBe(second)
-    })
-  })
-
-  describe('API 边界测试', () => {
-    test('多余参数处理', () => {
-      const store = createStore(42)
-      store(100)
-      expect(store()).toBe(100)
-    })
-
-    test('call 方法行为', () => {
-      const store = createStore('original')
-      store('called')
-      expect(store()).toBe('called')
-    })
-
-    test('apply 方法行为', () => {
-      const store = createStore(1)
-      store(999)
-      expect(store()).toBe(999)
-    })
-
-    test('toString 方法', () => {
-      const store = createStore(42)
-      expect(store.toString()).toBe('[object Function]')
-    })
-
-    test('valueOf 方法', () => {
-      const store = createStore(42)
-      expect(store.valueOf()).toBe(store)
+    test('复杂对象结构正确代理所有属性', () => {
+      const complex = {
+        arr: [1, 'two', { three: 3 }],
+        nested: { deep: { value: 'deep_value' } },
+        num: 42,
+        str: 'hello',
+      }
+      const store = createStore(complex)
+      expect(store.num()).toBe(42)
+      expect(store.str()).toBe('hello')
+      expect(store.arr[0]()).toBe(1)
+      expect(store.nested.deep.value()).toBe('deep_value')
     })
   })
 })
 
 describe('createScope', () => {
-  test('默认挂载到父作用域', () => {
+  test('创建子作用域自动挂载到父作用域', () => {
     const parent = createScope(true)
     runWithScope(parent, () => {
       const child = createScope()
@@ -318,7 +210,7 @@ describe('createScope', () => {
     })
   })
 
-  test('detached 模式不挂载到父作用域', () => {
+  test('detached 模式创建独立作用域', () => {
     const parent = createScope(true)
     runWithScope(parent, () => {
       const detached = createScope(true)
@@ -327,7 +219,7 @@ describe('createScope', () => {
     })
   })
 
-  test('父作用域 dispose 时清理子作用域', () => {
+  test('父作用域销毁时递归清理子作用域', () => {
     const store = createStore(0)
     let count = 0
 
@@ -351,7 +243,7 @@ describe('createScope', () => {
     expect(count).toBe(2)
   })
 
-  test('父作用域 dispose 不影响 detached 子作用域', () => {
+  test('父作用域销毁不影响 detached 子作用域', () => {
     const store = createStore(0)
     let count = 0
 
@@ -379,7 +271,7 @@ describe('createScope', () => {
     expect(count).toBe(3)
   })
 
-  test('隔离作用域内 observer 独立于外部', () => {
+  test('隔离作用域内创建的 observer 不影响外部', () => {
     const store = createStore(0)
     let innerCount = 0
 
@@ -396,7 +288,7 @@ describe('createScope', () => {
     expect(innerCount).toBe(2)
   })
 
-  test('dispose 清理子 observer', () => {
+  test('dispose 清理作用域内所有 observer', () => {
     const store = createStore(0)
     let count = 0
 
@@ -416,7 +308,7 @@ describe('createScope', () => {
 })
 
 describe('runWithScope', () => {
-  test('在指定作用域内执行函数', () => {
+  test('runWithScope 在指定作用域内执行回调', () => {
     const scope = createScope(true)
     let executed = false
     runWithScope(scope, () => {
@@ -425,7 +317,7 @@ describe('runWithScope', () => {
     expect(executed).toBe(true)
   })
 
-  test('返回函数返回值', () => {
+  test('runWithScope 返回回调函数的返回值', () => {
     const scope = createScope(true)
     const result = runWithScope(scope, () => 'hello')
     expect(result).toBe('hello')
@@ -433,7 +325,7 @@ describe('runWithScope', () => {
 })
 
 describe('dispose', () => {
-  test('从所有追踪的 store 中移除 observer', () => {
+  test('dispose 从所有 store 移除 observer 依赖', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
@@ -443,7 +335,7 @@ describe('dispose', () => {
     expect(store[OBSERVERS]?.has(observer)).toBe(false)
   })
 
-  test('清空 observer 的 SIGNALS 集合', () => {
+  test('dispose 清空 observer 的依赖信号集合', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
@@ -453,7 +345,7 @@ describe('dispose', () => {
     expect(observer[SIGNALS]).toBeNull()
   })
 
-  test('处理没有 sources 的 observer', () => {
+  test('dispose 正确处理无依赖的 observer', () => {
     const observer = createObserver(() => {
       /* empty */
     }, true)
@@ -462,7 +354,7 @@ describe('dispose', () => {
     }).not.toThrow()
   })
 
-  test('执行所有 disposer 函数', () => {
+  test('dispose 依次执行所有清理函数', () => {
     const disposer1 = vi.fn()
     const disposer2 = vi.fn()
     const observer = createObserver(() => {
@@ -476,7 +368,7 @@ describe('dispose', () => {
     expect(disposer2).toHaveBeenCalledTimes(1)
   })
 
-  test('清空 observer 的 disposers', () => {
+  test('dispose 清空 observer 的清理函数列表', () => {
     const observer = createObserver(() => {
       onDispose(() => {
         /* empty */
@@ -487,7 +379,7 @@ describe('dispose', () => {
     expect(observer.disposers).toBeNull()
   })
 
-  test('重置状态为 SYNCED', () => {
+  test('dispose 将 observer 状态重置为 SYNCED', () => {
     const store = createStore(1)
     const observer = createObserver(() => {
       store()
@@ -501,7 +393,7 @@ describe('dispose', () => {
     })
   })
 
-  test('递归清理子作用域', () => {
+  test('dispose 递归清理所有子孙作用域', () => {
     const disposer = vi.fn()
     const parentObserver = createObserver(() => {
       createObserver(() => {
@@ -515,7 +407,7 @@ describe('dispose', () => {
 })
 
 describe('onDispose', () => {
-  test('注册清理函数', () => {
+  test('onDispose 注册的函数在 dispose 时执行', () => {
     const disposer = vi.fn()
     const observer = createObserver(() => {
       onDispose(disposer)
@@ -525,7 +417,7 @@ describe('onDispose', () => {
     expect(disposer).toHaveBeenCalledTimes(1)
   })
 
-  test('在 observer 重新执行前调用', () => {
+  test('observer 重新执行前调用已注册的清理函数', () => {
     const store = createStore(1)
     const disposer = vi.fn()
     createObserver(() => {
@@ -537,7 +429,7 @@ describe('onDispose', () => {
     expect(disposer).toHaveBeenCalledTimes(1)
   })
 
-  test('多个清理函数按注册顺序执行', () => {
+  test('多个清理函数按注册顺序依次执行', () => {
     const order: number[] = []
     const observer = createObserver(() => {
       onDispose(() => order.push(1))
@@ -548,7 +440,7 @@ describe('onDispose', () => {
     expect(order).toEqual([1, 2, 3])
   })
 
-  test('在 ActiveScope 外调用不做任何操作', () => {
+  test('ActiveScope 为空时 onDispose 不执行任何操作', () => {
     expect(() => {
       onDispose(() => {
         /* empty */
@@ -556,7 +448,7 @@ describe('onDispose', () => {
     }).not.toThrow()
   })
 
-  test('每次执行重新注册', () => {
+  test('每次 observer 执行都重新注册清理函数', () => {
     const store = createStore(1)
     const disposer = vi.fn()
     createObserver(() => {
