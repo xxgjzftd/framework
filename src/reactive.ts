@@ -10,6 +10,12 @@ export const OBSERVERS = Symbol('OBSERVERS')
 
 export const SIGNALS = Symbol('SIGNALS')
 
+// Brand symbols for type identification
+export const OBSERVER = Symbol('OBSERVER')
+export const COMPUTED = Symbol('COMPUTED')
+export const SIGNAL = Symbol('SIGNAL')
+export const STORE_NODE = Symbol('STORE_NODE')
+
 export enum ObserverState {
   /**
    * 已同步
@@ -63,7 +69,7 @@ export interface Scope {
   /**
    * 在销毁时运行的清理函数。
    */
-  cleanups: null | VoidFunction[]
+  disposers: null | VoidFunction[]
   /**
    * 作用域在嵌套树中的深度。
    */
@@ -205,6 +211,8 @@ function createStoreInternal(
     [ROOT]: root,
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     [SELF]: null!,
+    [SIGNAL]: true,
+    [STORE_NODE]: true,
   })
   const proxy = new Proxy(node, handler) as unknown as StoreNode<unknown>
   // 回填 [SELF] 属性，指向代理本身
@@ -279,84 +287,59 @@ export function createComputed<V>(
       track(computed)
       return value
     },
-    { [OBSERVERS]: null },
+    { [COMPUTED]: true, [OBSERVERS]: null, [SIGNAL]: true },
     createObserver(() => {
       const prevValue = value
       value = getter(prevValue)
       if (value !== prevValue) {
         trigger(computed)
       }
-    }),
+    }, true),
   ) as Computed<V>
 
   return computed
 }
 /**
- * 创建一个副作用 (Effect)，并立即执行。
+ * 创建一个观察者 (Observer)。
+ *
+ * @param callback 副作用函数
+ * @param lazy 是否延迟执行，默认 `false` 立即执行
  */
-export function createEffect(callback: VoidFunction): Observer {
-  const observer = createObserver(callback)
-  runObserver(observer)
+export function createObserver(callback: VoidFunction, lazy = false): Observer {
+  const observer = Object.assign(createScope(), {
+    callback,
+    [OBSERVER]: true,
+    [SIGNALS]: null,
+    state: ObserverState.STALE,
+  }) as Observer
+  if (!lazy) {
+    runObserver(observer)
+  }
   return observer
 }
 
 /**
- * 创建一个观察者 (Observer)。
- */
-export function createObserver(callback: VoidFunction): Observer {
-  return Object.assign(createScope(), {
-    callback,
-    [SIGNALS]: null,
-    state: ObserverState.STALE,
-  }) as Observer
-}
-
-/**
- * 创建一个独立的根作用域，不会被父作用域自动管理。
+ * 创建作用域，用于管理子作用域和清理函数生命周期。
  *
- * 适用于需要手动控制生命周期的场景，如列表渲染中每项独立管理。
- * 需要配合 `runWithScope` 使用，并手动调用 `dispose` 清理。
+ * @param detached 是否独立于父作用域，默认 `false` 自动挂载到父作用域
  *
  * @example
  * ```ts
- * const scope = createRootScope()
- * runWithScope(scope, () => {
- *   createEffect(() => console.log('running'))
- * })
- * // 手动销毁
- * dispose(scope)
- * ```
- */
-export function createRootScope(): Scope {
-  return { children: null, cleanups: null, level: 0, parent: null }
-}
-
-/**
- * 创建一个子作用域，自动挂载到当前活跃作用域。
- *
- * 作用域用于管理子 `Scope` 和清理函数生命周期。
- * 当父作用域销毁时，子作用域会被自动清理。
- * 需要配合 `runWithScope` 使用。
- *
- * @example
- * ```ts
+ * // 挂载到父作用域，父销毁时自动清理
  * const scope = createScope()
- * const result = runWithScope(scope, () => {
- *   createEffect(() => console.log('running'))
- *   return 'done'
- * })
- * // 销毁作用域及其中所有资源
- * dispose(scope)
+ *
+ * // 独立作用域，需手动 dispose
+ * const detached = createScope(true)
  * ```
  */
-export function createScope(): Scope {
+export function createScope(detached = false): Scope {
   const scope: Scope = {
     children: null,
-    cleanups: null,
-    level: ActiveScope ? ActiveScope.level + 1 : 0,
-    parent: ActiveScope,
+    disposers: null,
+    level: !detached && ActiveScope ? ActiveScope.level + 1 : 0,
+    parent: !detached ? ActiveScope : null,
   }
-  if (ActiveScope) {
+  if (!detached && ActiveScope) {
     ActiveScope.children = ActiveScope.children ?? new Set()
     ActiveScope.children.add(scope)
   }
@@ -388,11 +371,11 @@ export function dispose(scope: Scope): void {
     scope.state = ObserverState.SYNCED
   }
 
-  if (scope.cleanups) {
-    for (const cleanup of scope.cleanups) {
-      cleanup()
+  if (scope.disposers) {
+    for (const disposer of scope.disposers) {
+      disposer()
     }
-    scope.cleanups = null
+    scope.disposers = null
   }
 }
 
@@ -410,27 +393,27 @@ export function flushObservers(observers: Observer[]): void {
 }
 
 export function isComputed(value: unknown): value is Computed<unknown> {
-  return isObserver(value) && isSignal(value)
+  return value instanceof Object && COMPUTED in value
 }
 
 export function isObserver(value: unknown): value is Observer {
-  return value instanceof Object && SIGNALS in value
+  return value instanceof Object && OBSERVER in value
 }
 
 export function isSignal(value: unknown): value is Signal<unknown> {
-  return value instanceof Function && OBSERVERS in value
+  return value instanceof Function && SIGNAL in value
 }
 
 export function isStoreNode(value: unknown): value is StoreNode<unknown> {
-  return isSignal(value) && ROOT in (value as object)
+  return value instanceof Function && STORE_NODE in value
 }
 
 /**
  * 注册一个在作用域销毁时运行的清理函数。
  */
-export function onCleanup(cleanup: VoidFunction): void {
+export function onDispose(disposer: VoidFunction): void {
   if (ActiveScope) {
-    ;(ActiveScope.cleanups ?? (ActiveScope.cleanups = [])).push(cleanup)
+    ;(ActiveScope.disposers ?? (ActiveScope.disposers = [])).push(disposer)
   }
 }
 

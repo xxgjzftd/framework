@@ -1,11 +1,11 @@
 import {
   createComputed,
-  createEffect,
-  createRootScope,
+  createObserver,
+  createScope,
   dispose,
   isSignal,
   isStoreNode,
-  onCleanup,
+  onDispose,
   runWithScope,
   type Signal,
   type StoreNode,
@@ -58,7 +58,7 @@ export function attr(
   value: MaybeSignal<boolean | null | string | undefined>,
 ): void {
   if (isSignal(value)) {
-    createEffect(() => {
+    createObserver(() => {
       applyAttr(el, name, value())
     })
   } else {
@@ -114,7 +114,7 @@ export function on<K extends keyof HTMLElementEventMap>(
   handler: (ev: HTMLElementEventMap[K]) => void,
 ): void {
   el.addEventListener(event, handler)
-  onCleanup(() => {
+  onDispose(() => {
     el.removeEventListener(event, handler)
   })
 }
@@ -129,7 +129,7 @@ export function prop<E extends Element, K extends keyof E>(
   value: MaybeSignal<E[K]>,
 ): void {
   if (isSignal(value)) {
-    createEffect(() => {
+    createObserver(() => {
       el[key] = value()
     })
   } else {
@@ -174,7 +174,7 @@ export function repeat<T>(
     const storeList = list as unknown as StoreNode<T[]>
     const entries: Entry[] = []
 
-    onCleanup(() => {
+    onDispose(() => {
       for (const { dispose } of entries) dispose()
       entries.length = 0
     })
@@ -191,7 +191,7 @@ export function repeat<T>(
 
       for (let i = oldLen; i < newLen; i++) {
         const idx = i
-        const entry = createRootScope()
+        const entry = createScope(true)
         const result = runWithScope(entry, () => {
           const itemStore = (
             storeList as unknown as Record<number, StoreNode<T>>
@@ -216,7 +216,7 @@ export function repeat<T>(
   // 普通 Signal：基于 key 缓存，支持增删和重排
   const cache = new Map<PropertyKey, Entry>()
 
-  onCleanup(() => {
+  onDispose(() => {
     for (const { dispose } of cache.values()) dispose()
     cache.clear()
   })
@@ -234,7 +234,7 @@ export function repeat<T>(
       if (cached) {
         nodes.push(cached.node)
       } else {
-        const entry = createRootScope()
+        const entry = createScope(true)
         const result = runWithScope(entry, () => {
           const node = (renderFn as (item: T, index: number) => Node)(
             items[i],
@@ -265,7 +265,7 @@ export function repeat<T>(
 
 function active(signal: Signal<Renderable>, nodes: Node[]) {
   let initial = true
-  createEffect(() => {
+  createObserver(() => {
     const value = signal()
     if (initial) {
       initial = false
