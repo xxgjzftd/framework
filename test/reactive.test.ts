@@ -33,7 +33,7 @@ import {
 } from '../src/reactive'
 
 describe('createStore', () => {
-  describe('核心契约', () => {
+  describe('核心契约 (Core Contract)', () => {
     test('getter 返回当前值', () => {
       const data = { a: 1 }
       const store = createStore(data)
@@ -52,7 +52,7 @@ describe('createStore', () => {
       expect(store()).toBe(20)
     })
 
-    test('相同值不触发更新', () => {
+    test('相同值不触发 observer', () => {
       const store = createStore(1)
       let runCount = 0
       createObserver(() => {
@@ -61,6 +61,16 @@ describe('createStore', () => {
       })
       expect(runCount).toBe(1)
       store(1) // 相同值
+      expect(runCount).toBe(1)
+    })
+
+    test('不同值触发 observer', () => {
+      const store = createStore(1)
+      let runCount = 0
+      createObserver(() => {
+        store()
+        runCount++
+      })
       expect(runCount).toBe(1)
       store(2) // 不同值
       expect(runCount).toBe(2)
@@ -80,23 +90,34 @@ describe('createStore', () => {
     })
   })
 
-  describe('可代理值语义', () => {
-    test('plain object 创建子 store', () => {
+  describe('可代理值语义 (Proxyable Values)', () => {
+    test('plain object 子节点 getter 返回对应属性值', () => {
       const data = { a: 1, b: 2 }
       const store = createStore(data)
       expect(store.a()).toBe(1)
       expect(store.b()).toBe(2)
-      store.a(100)
-      expect(store.a()).toBe(100)
     })
 
-    test('数组创建索引 store', () => {
+    test('plain object 子节点 setter 只更新对应属性', () => {
+      const store = createStore({ a: 1, b: 2 })
+      store.a(100)
+      expect(store.a()).toBe(100)
+      expect(store.b()).toBe(2) // 其他属性不变
+    })
+
+    test('数组索引 getter 返回对应元素', () => {
       const data = [1, 2, 3]
       const store = createStore(data)
       expect(store[0]()).toBe(1)
       expect(store[1]()).toBe(2)
+    })
+
+    test('数组索引 setter 只更新对应元素', () => {
+      const store = createStore([1, 2, 3])
       store[1](999)
       expect(store[1]()).toBe(999)
+      expect(store[0]()).toBe(1) // 其他元素不变
+      expect(store[2]()).toBe(3)
     })
   })
 
@@ -131,35 +152,6 @@ describe('createStore', () => {
       const data = { level1: { level2: { level3: { value: 'found' } } } }
       const store = createStore(data)
       expect(store.level1.level2.level3.value()).toBe('found')
-    })
-  })
-
-  describe('Observer 调度', () => {
-    test('setter 更新触发 observer 重新执行', () => {
-      const store = createStore(1)
-      let value = 0
-      createObserver(() => {
-        value = store()
-      })
-      expect(value).toBe(1)
-      store(10)
-      expect(value).toBe(10)
-    })
-  })
-
-  describe('边界条件', () => {
-    test('复杂对象结构能够正确代理所有属性', () => {
-      const complex = {
-        arr: [1, 'two', { three: 3 }],
-        nested: { deep: { value: 'deep_value' } },
-        num: 42,
-        str: 'hello',
-      }
-      const store = createStore(complex)
-      expect(store.num()).toBe(42)
-      expect(store.str()).toBe('hello')
-      expect(store.arr[0]()).toBe(1)
-      expect(store.nested.deep.value()).toBe('deep_value')
     })
   })
 })
