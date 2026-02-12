@@ -33,7 +33,7 @@ import {
 } from '../src/reactive'
 
 describe('createStore', () => {
-  describe('核心契约 (Core Contract)', () => {
+  describe('核心契约', () => {
     test('getter 返回当前值', () => {
       const data = { a: 1 }
       const store = createStore(data)
@@ -52,7 +52,7 @@ describe('createStore', () => {
       expect(store()).toBe(20)
     })
 
-    test('相同值不触发 observer', () => {
+    test('值变化时触发 observer', () => {
       const store = createStore(1)
       let runCount = 0
       createObserver(() => {
@@ -60,49 +60,41 @@ describe('createStore', () => {
         runCount++
       })
       expect(runCount).toBe(1)
-      store(1) // 相同值
-      expect(runCount).toBe(1)
-    })
 
-    test('不同值触发 observer', () => {
-      const store = createStore(1)
-      let runCount = 0
-      createObserver(() => {
-        store()
-        runCount++
-      })
+      store(1) // 相同值不触发
       expect(runCount).toBe(1)
-      store(2) // 不同值
+
+      store(2) // 不同值触发
       expect(runCount).toBe(2)
     })
   })
 
-  describe('值存储语义', () => {
+  describe('原子值语义', () => {
     test.each([
       ['Symbol', Symbol('x')],
       ['BigInt', 1n],
       ['Date', new Date()],
       ['RegExp', /abc/],
       ['Function', () => 1],
-    ])('%s 类型原样存储，调用时返回原值', (_, value) => {
+    ])('%s 类型原样存储', (_, value) => {
       const store = createStore(value)
       expect(store()).toBe(value)
     })
   })
 
-  describe('可代理值语义 (Proxyable Values)', () => {
-    test('plain object 子节点 getter 返回对应属性值', () => {
+  describe('可代理值语义', () => {
+    test('object 属性 getter 返回对应属性值', () => {
       const data = { a: 1, b: 2 }
       const store = createStore(data)
       expect(store.a()).toBe(1)
       expect(store.b()).toBe(2)
     })
 
-    test('plain object 子节点 setter 只更新对应属性', () => {
+    test('object 属性 setter 只更新对应属性', () => {
       const store = createStore({ a: 1, b: 2 })
       store.a(100)
       expect(store.a()).toBe(100)
-      expect(store.b()).toBe(2) // 其他属性不变
+      expect(store.b()).toBe(2)
     })
 
     test('数组索引 getter 返回对应元素', () => {
@@ -116,7 +108,7 @@ describe('createStore', () => {
       const store = createStore([1, 2, 3])
       store[1](999)
       expect(store[1]()).toBe(999)
-      expect(store[0]()).toBe(1) // 其他元素不变
+      expect(store[0]()).toBe(1)
       expect(store[2]()).toBe(3)
     })
   })
@@ -133,25 +125,58 @@ describe('createStore', () => {
       expect(value).toBe(100)
     })
 
-    test('更新子节点同步到父节点快照', () => {
+    test('更新子节点同步到父节点', () => {
       const store = createStore({ obj: { bar: 1 } })
       store.obj.bar(999)
       expect(store().obj.bar).toBe(999)
-    })
-
-    test('替换对象后旧 store 引用保持原值', () => {
-      const store = createStore({ obj: { bar: 1 } })
-      const oldBar = store.obj.bar
-      const oldValue = oldBar() // 缓存旧值
-      store.obj({ bar: 2 } as { bar: number }) // 替换整个 obj
-      expect(oldValue).toBe(1) // 旧值保持不变
-      expect(store.obj.bar()).toBe(2) // 新引用指向新值
     })
 
     test('访问深层嵌套属性返回相应值', () => {
       const data = { level1: { level2: { level3: { value: 'found' } } } }
       const store = createStore(data)
       expect(store.level1.level2.level3.value()).toBe('found')
+    })
+  })
+
+  describe('边界条件', () => {
+    test.each([
+      ['null', null],
+      ['undefined', undefined],
+    ])('%s 值处理', (_, value) => {
+      const store = createStore(value)
+      expect(store()).toBe(value)
+    })
+
+    test('空对象处理', () => {
+      const store = createStore({})
+      expect(store()).toEqual({})
+      expect(Object.keys(store())).toHaveLength(0)
+    })
+
+    test('空数组处理', () => {
+      const store = createStore([])
+      expect(store()).toEqual([])
+      expect(store().length).toBe(0)
+    })
+
+    test.each([
+      ['NaN', NaN],
+      ['Infinity', Infinity],
+      ['-Infinity', -Infinity],
+    ])('%s 值存储和读取', (_, value) => {
+      const store = createStore(value)
+      expect(store()).toBe(value)
+    })
+  })
+
+  describe('失败路径', () => {
+    test('替换对象后旧 store 引用保持原值', () => {
+      const store = createStore({ obj: { bar: 1 } })
+      const oldBar = store.obj.bar
+      const oldValue = oldBar()
+      store.obj({ bar: 2 } as { bar: number })
+      expect(oldValue).toBe(1)
+      expect(store.obj.bar()).toBe(2)
     })
   })
 })
