@@ -465,38 +465,14 @@ describe('createObserver', () => {
     expect(observer.state).toBe(ObserverState.SYNCED)
   })
 
-  test('初始 level 为 0', () => {
+  test('lazy 模式 observer 初始状态正确', () => {
     const observer = createObserver(() => {
       /* empty */
     }, true)
     expect(observer.level).toBe(0)
-  })
-
-  test('初始无父节点', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
     expect(observer.parent).toBeNull()
-  })
-
-  test('初始无子节点', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
     expect(observer.children).toBeNull()
-  })
-
-  test('初始无依赖信号', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
     expect(observer[SIGNALS]).toBeNull()
-  })
-
-  test('初始无清理函数', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
     expect(observer.disposers).toBeNull()
   })
 
@@ -545,7 +521,7 @@ describe('createObserver', () => {
     expect(disposer).toHaveBeenCalledTimes(1)
   })
 
-  test('嵌套创建建立父子关系', () => {
+  test('嵌套创建建立正确的父子关系', () => {
     let childObserver: null | Observer = null
     const parentObserver = createObserver(() => {
       childObserver = createObserver(() => {
@@ -555,27 +531,9 @@ describe('createObserver', () => {
     expect(childObserver).not.toBeNull()
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     expect(childObserver!.parent).toBe(parentObserver)
-  })
-
-  test('子 observer 的 level 为父 level 加一', () => {
-    let childObserver: null | Observer = null
-    const parentObserver = createObserver(() => {
-      childObserver = createObserver(() => {
-        /* empty */
-      }, true)
-    })
     expect(parentObserver.level).toBe(0)
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     expect(childObserver!.level).toBe(1)
-  })
-
-  test('父 observer 的 children 包含子 observer', () => {
-    let childObserver: null | Observer = null
-    const parentObserver = createObserver(() => {
-      childObserver = createObserver(() => {
-        /* empty */
-      }, true)
-    })
     expect(parentObserver.children).not.toBeNull()
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     expect(parentObserver.children!.has(childObserver!)).toBe(true)
@@ -1392,177 +1350,110 @@ describe('flushObservers', () => {
   })
 })
 
-describe('isObserver', () => {
-  test('Observer 对象返回 true', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(isObserver(observer)).toBe(true)
-  })
-
-  test('Computed 对象返回 true', () => {
-    const store = createStore(1)
-    const computed = createComputed(() => store() * 2)
-    expect(isObserver(computed)).toBe(true)
-  })
-
-  test('Store 不是 Observer', () => {
-    const store = createStore(1)
-    expect(isObserver(store)).toBe(false)
-  })
-
-  test('普通对象不是 Observer', () => {
-    const obj = { foo: 'bar' }
-    expect(isObserver(obj)).toBe(false)
-  })
-
-  test('null 不是 Observer', () => {
-    expect(isObserver(null)).toBe(false)
-  })
-
-  test('undefined 不是 Observer', () => {
-    expect(isObserver(undefined)).toBe(false)
-  })
-
-  test('普通函数不是 Observer', () => {
-    const fn = () => 'test'
-    expect(isObserver(fn)).toBe(false)
-  })
-
-  test('使用 OBSERVER 符号标识', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(OBSERVER in observer).toBe(true)
-  })
-})
-
-describe('isSignal', () => {
-  test('Store 是 Signal', () => {
-    const store = createStore(1)
-    expect(isSignal(store)).toBe(true)
-  })
-
-  test('Computed 是 Signal', () => {
-    const store = createStore(1)
-    const computed = createComputed(() => store() * 2)
-    expect(isSignal(computed)).toBe(true)
-  })
-
-  test('Observer 不是 Signal', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(isSignal(observer)).toBe(false)
-  })
-
-  test('普通函数不是 Signal', () => {
-    const fn = () => 'test'
-    expect(isSignal(fn)).toBe(false)
-  })
-
-  test('null 不是 Signal', () => {
-    expect(isSignal(null)).toBe(false)
-  })
-
-  test('undefined 不是 Signal', () => {
-    expect(isSignal(undefined)).toBe(false)
-  })
-
-  test('普通对象不是 Signal', () => {
-    const obj = { foo: 'bar' }
-    expect(isSignal(obj)).toBe(false)
-  })
-
-  test('使用 SIGNAL 符号标识', () => {
-    const store = createStore(1)
-    expect(SIGNAL in store).toBe(true)
-  })
-})
-
-describe('isComputed', () => {
-  test('Computed 对象返回 true', () => {
-    const store = createStore(1)
-    const computed = createComputed(() => store() * 2)
-    expect(isComputed(computed)).toBe(true)
-  })
-
-  test('普通 Observer 不是 Computed', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(isComputed(observer)).toBe(false)
-  })
-
-  test('Store 不是 Computed', () => {
-    const store = createStore(1)
-    expect(isComputed(store)).toBe(false)
-  })
-
-  test('普通对象不是 Computed', () => {
-    const obj = { foo: 'bar' }
-    expect(isComputed(obj)).toBe(false)
-  })
-
-  test('null 不是 Computed', () => {
-    expect(isComputed(null)).toBe(false)
-  })
-
-  test('undefined 不是 Computed', () => {
-    expect(isComputed(undefined)).toBe(false)
-  })
-
-  test('普通函数不是 Computed', () => {
-    const fn = () => 'test'
-    expect(isComputed(fn)).toBe(false)
-  })
-
-  test('使用 COMPUTED 符号标识', () => {
-    const store = createStore(1)
-    const computed = createComputed(() => store() * 2)
-    expect(COMPUTED in computed).toBe(true)
-  })
-})
-
-describe('isStoreNode', () => {
-  test('Store 是 StoreNode', () => {
-    const store = createStore(1)
-    expect(isStoreNode(store)).toBe(true)
-  })
-
-  test('嵌套 Store 子节点是 StoreNode', () => {
+describe('类型守卫', () => {
+  // 创建测试用的响应式对象
+  const createTestObjects = () => {
     const store = createStore({ a: 1 })
-    expect(isStoreNode(store.a)).toBe(true)
+    const computed = createComputed(() => store.a() * 2)
+    const observer = createObserver(() => store.a(), true)
+    return { childStore: store.a, computed, observer, store }
+  }
+
+  // 通用的非响应式值，所有类型守卫对这些值都应返回 false
+  const nonReactiveValues: [string, unknown][] = [
+    ['null', null],
+    ['undefined', undefined],
+    ['普通对象', { foo: 'bar' }],
+    ['普通函数', () => 'test'],
+    ['原始值', 42],
+  ]
+
+  describe('isObserver', () => {
+    test('Observer 和 Computed 返回 true', () => {
+      const { computed, observer } = createTestObjects()
+      expect(isObserver(observer)).toBe(true)
+      expect(isObserver(computed)).toBe(true)
+    })
+
+    test('Store 不是 Observer', () => {
+      const { store } = createTestObjects()
+      expect(isObserver(store)).toBe(false)
+    })
+
+    test.each(nonReactiveValues)('%s 不是 Observer', (_, value) => {
+      expect(isObserver(value)).toBe(false)
+    })
+
+    test('使用 OBSERVER 符号标识', () => {
+      const { observer } = createTestObjects()
+      expect(OBSERVER in observer).toBe(true)
+    })
   })
 
-  test('Computed 不是 StoreNode', () => {
-    const store = createStore(1)
-    const computed = createComputed(() => store() * 2)
-    expect(isStoreNode(computed)).toBe(false)
+  describe('isSignal', () => {
+    test('Store 和 Computed 返回 true', () => {
+      const { computed, store } = createTestObjects()
+      expect(isSignal(store)).toBe(true)
+      expect(isSignal(computed)).toBe(true)
+    })
+
+    test('Observer 不是 Signal', () => {
+      const { observer } = createTestObjects()
+      expect(isSignal(observer)).toBe(false)
+    })
+
+    test.each(nonReactiveValues)('%s 不是 Signal', (_, value) => {
+      expect(isSignal(value)).toBe(false)
+    })
+
+    test('使用 SIGNAL 符号标识', () => {
+      const { store } = createTestObjects()
+      expect(SIGNAL in store).toBe(true)
+    })
   })
 
-  test('Observer 不是 StoreNode', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(isStoreNode(observer)).toBe(false)
+  describe('isComputed', () => {
+    test('Computed 对象返回 true', () => {
+      const { computed } = createTestObjects()
+      expect(isComputed(computed)).toBe(true)
+    })
+
+    test('Store 和 Observer 不是 Computed', () => {
+      const { observer, store } = createTestObjects()
+      expect(isComputed(store)).toBe(false)
+      expect(isComputed(observer)).toBe(false)
+    })
+
+    test.each(nonReactiveValues)('%s 不是 Computed', (_, value) => {
+      expect(isComputed(value)).toBe(false)
+    })
+
+    test('使用 COMPUTED 符号标识', () => {
+      const { computed } = createTestObjects()
+      expect(COMPUTED in computed).toBe(true)
+    })
   })
 
-  test('普通函数不是 StoreNode', () => {
-    const fn = () => 'test'
-    expect(isStoreNode(fn)).toBe(false)
-  })
+  describe('isStoreNode', () => {
+    test('Store 及其子节点返回 true', () => {
+      const { childStore, store } = createTestObjects()
+      expect(isStoreNode(store)).toBe(true)
+      expect(isStoreNode(childStore)).toBe(true)
+    })
 
-  test('null 不是 StoreNode', () => {
-    expect(isStoreNode(null)).toBe(false)
-  })
+    test('Computed 和 Observer 不是 StoreNode', () => {
+      const { computed, observer } = createTestObjects()
+      expect(isStoreNode(computed)).toBe(false)
+      expect(isStoreNode(observer)).toBe(false)
+    })
 
-  test('undefined 不是 StoreNode', () => {
-    expect(isStoreNode(undefined)).toBe(false)
-  })
+    test.each(nonReactiveValues)('%s 不是 StoreNode', (_, value) => {
+      expect(isStoreNode(value)).toBe(false)
+    })
 
-  test('使用 STORE_NODE 符号标识', () => {
-    const store = createStore(1)
-    expect(STORE_NODE in store).toBe(true)
+    test('使用 STORE_NODE 符号标识', () => {
+      const { store } = createTestObjects()
+      expect(STORE_NODE in store).toBe(true)
+    })
   })
 })
