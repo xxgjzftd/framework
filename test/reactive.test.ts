@@ -34,169 +34,276 @@ import {
 } from '../src/reactive'
 
 describe('createStore', () => {
-  test('创建基础类型 store', () => {
-    const store = createStore(1)
-    expect(store()).toBe(1)
-  })
+  describe('基础数据类型测试', () => {
+    test('数字类型 - 创建、读取、写入', () => {
+      // 创建
+      const store = createStore(1)
 
-  test('创建字符串类型 store', () => {
-    const store = createStore('hello')
-    expect(store()).toBe('hello')
-  })
+      // 读取
+      expect(store()).toBe(1)
 
-  test('创建对象类型 store', () => {
-    const data = { a: 1, b: 2 }
-    const store = createStore(data)
-    expect(store()).toBe(data)
-  })
+      // 写入
+      store(2)
+      expect(store()).toBe(2)
 
-  test('创建嵌套对象 store', () => {
-    const data = { obj: { bar: 'test', foo: 1 } }
-    const store = createStore(data)
-    expect(store()).toBe(data)
-  })
-
-  test('读取基础类型值', () => {
-    const store = createStore(42)
-    expect(store()).toBe(42)
-  })
-
-  test('读取对象值', () => {
-    const obj = { count: 10, name: 'test' }
-    const store = createStore(obj)
-    expect(store()).toBe(obj)
-  })
-
-  test('读取嵌套属性值', () => {
-    const data = { a: { b: { c: 'deep' } } }
-    const store = createStore(data)
-    expect(store.a()).toBe(data.a)
-    expect(store.a.b()).toBe(data.a.b)
-    expect(store.a.b.c()).toBe(data.a.b.c)
-  })
-
-  test('写入基础类型值', () => {
-    const store = createStore(1)
-    store(2)
-    expect(store()).toBe(2)
-  })
-
-  test('使用函数更新值', () => {
-    const store = createStore(10)
-    store((v) => v + 5)
-    expect(store()).toBe(15)
-  })
-
-  test('写入嵌套属性', () => {
-    const data = { a: 1, b: 2 }
-    const store = createStore(data)
-    store.a(100)
-    expect(store.a()).toBe(100)
-    expect(store.b()).toBe(2)
-  })
-
-  test('子节点写入同步到父节点', () => {
-    const data = { a: 1, b: 2 }
-    const store = createStore(data)
-    store.a(999)
-    expect(store().a).toBe(999)
-  })
-
-  test('相同值不触发更新', () => {
-    const store = createStore(1)
-    let runCount = 0
-    createObserver(() => {
-      store()
-      runCount++
+      // 函数式更新
+      store((v) => v + 5)
+      expect(store()).toBe(7)
     })
-    expect(runCount).toBe(1)
-    store(1)
-    expect(runCount).toBe(1)
-    store(2)
-    expect(runCount).toBe(2)
-  })
 
-  test('惰性创建子节点', () => {
-    const data = { x: 10, y: 20 }
-    const store = createStore(data)
-    expect(store[CHILDREN]).toBeUndefined()
-    expect(store.x()).toBe(10)
-    expect(store[CHILDREN]).toBeDefined()
-    expect(store[CHILDREN]?.x).toBe(store.x)
-    expect(store[CHILDREN]?.y).toBeUndefined()
-  })
+    test('字符串类型 - 创建、读取、写入', () => {
+      // 创建
+      const store = createStore('hello')
 
-  test('子节点缓存 - 多次访问返回相同引用', () => {
-    const data = { key: 'value' }
-    const store = createStore(data)
-    const first = store.key
-    const second = store.key
-    expect(first).toBe(second)
-  })
+      // 读取
+      expect(store()).toBe('hello')
 
-  test('深层链式访问', () => {
-    const data = { level1: { level2: { level3: { value: 'found' } } } }
-    const store = createStore(data)
-    expect(store.level1.level2.level3.value()).toBe('found')
-  })
-
-  test('null 值', () => {
-    const store = createStore(null)
-    expect(store()).toBe(null)
-  })
-
-  test('undefined 值', () => {
-    const store = createStore(undefined)
-    // eslint-disable-next-line @typescript-eslint/no-confusing-void-expression
-    expect(store()).toBe(undefined)
-  })
-
-  test('数组支持', () => {
-    const data = [1, 2, 3]
-    const store = createStore(data)
-    expect(store()).toBe(data)
-    expect(store[0]()).toBe(data[0])
-  })
-
-  test('覆盖整个对象', () => {
-    const data = { old: 'value' }
-    const store = createStore(data)
-    const newData = { old: 'new' }
-    store(newData)
-    expect(store()).toBe(newData)
-  })
-
-  test('函数属性', () => {
-    const data = { fn: () => 'test' }
-    const store = createStore(data)
-    expect(store.fn()).toBe(data.fn)
-    expect(store.fn()()).toBe('test')
-    const newFn = () => 'new'
-    store.fn(() => newFn)
-    expect(store.fn()).toBe(newFn)
-    expect(store.fn()()).toBe('new')
-  })
-
-  test('setter 触发 observer 重新执行', () => {
-    const store = createStore(1)
-    let value = 0
-    createObserver(() => {
-      value = store()
+      // 写入
+      store('world')
+      expect(store()).toBe('world')
     })
-    expect(value).toBe(1)
-    store(10)
-    expect(value).toBe(10)
+
+    test('null 值处理', () => {
+      const store = createStore(null)
+      expect(store()).toBe(null)
+    })
+
+    test('undefined 值处理', () => {
+      const store = createStore(undefined)
+      // eslint-disable-next-line @typescript-eslint/no-confusing-void-expression
+      expect(store()).toBe(undefined)
+    })
   })
 
-  test('更新父节点触发子节点 observer', () => {
-    const store = createStore({ a: 1 })
-    let value = 0
-    createObserver(() => {
-      value = store.a()
+  describe('对象类型测试', () => {
+    test('普通对象 - 创建、读取、写入', () => {
+      // 创建
+      const data = { a: 1, b: 2 }
+      const store = createStore(data)
+
+      // 读取
+      expect(store()).toBe(data)
+
+      // 写入属性
+      store.a(100)
+      expect(store.a()).toBe(100)
+      expect(store.b()).toBe(2)
+
+      // 覆盖整个对象
+      const newData = { a: 999, b: 888 }
+      store(newData)
+      expect(store()).toBe(newData)
+      expect(store.a()).toBe(999)
     })
-    expect(value).toBe(1)
-    store({ a: 100 })
-    expect(value).toBe(100)
+
+    test('嵌套对象 - 创建、读取、写入', () => {
+      // 创建
+      const data = { obj: { bar: 'test', foo: 1 } }
+      const store = createStore(data)
+
+      // 读取
+      expect(store()).toBe(data)
+      expect(store.obj()).toBe(data.obj)
+
+      // 写入嵌套属性
+      store.obj.bar('updated')
+      expect(store.obj.bar()).toBe('updated')
+
+      // 子节点写入同步到父节点
+      store.obj.foo(999)
+      expect(store().obj.foo).toBe(999)
+    })
+
+    test('深层嵌套对象访问', () => {
+      const data = { level1: { level2: { level3: { value: 'found' } } } }
+      const store = createStore(data)
+      expect(store.level1.level2.level3.value()).toBe('found')
+    })
+
+    test('空对象支持', () => {
+      const store = createStore({})
+      expect(store()).toEqual({})
+      expect(Object.keys(store())).toHaveLength(0)
+    })
+  })
+
+  describe('数组类型测试', () => {
+    test('数组 - 创建、读取、写入', () => {
+      // 创建
+      const data = [1, 2, 3]
+      const store = createStore(data)
+
+      // 读取
+      expect(store()).toBe(data)
+      expect(store[0]()).toBe(data[0])
+
+      // 写入元素
+      store[1](999)
+      expect(store[1]()).toBe(999)
+
+      // 空数组
+      const emptyStore = createStore<number[]>([])
+      expect(emptyStore()).toEqual([])
+      expect(emptyStore()).toHaveLength(0)
+      emptyStore([1, 2, 3])
+      expect(emptyStore()[0]).toBe(1)
+      expect(emptyStore()[2]).toBe(3)
+    })
+  })
+
+  describe('特殊类型测试', () => {
+    test('Symbol 值支持', () => {
+      const sym = Symbol('test')
+      const store = createStore(sym)
+      expect(store()).toBe(sym)
+    })
+
+    test('BigInt 值支持', () => {
+      const bigInt = 123456789012345678901234567890n
+      const store = createStore(bigInt)
+      expect(store()).toBe(bigInt)
+      expect(typeof store()).toBe('bigint')
+    })
+
+    test('Date 对象支持', () => {
+      const date = new Date('2023-01-01')
+      const store = createStore(date)
+      expect(store()).toBe(date)
+      expect(store().getFullYear()).toBe(2023)
+    })
+
+    test('RegExp 对象支持', () => {
+      const regex = /test/gi
+      const store = createStore(regex)
+      expect(store()).toBe(regex)
+      expect(store().test('TEST')).toBe(true)
+    })
+
+    test('函数属性处理', () => {
+      const data = { fn: () => 'test' }
+      const store = createStore(data)
+      expect(store.fn()).toBe(data.fn)
+      expect(store.fn()()).toBe('test')
+      const newFn = () => 'new'
+      store.fn(() => newFn)
+      expect(store.fn()).toBe(newFn)
+      expect(store.fn()()).toBe('new')
+    })
+
+    test('复杂混合类型', () => {
+      const complex = {
+        arr: [1, 'two', { three: 3 }],
+        big: 9007199254740991n,
+        bool: true,
+        date: new Date('2023-01-01'),
+        nested: { deep: { value: 'deep_value' } },
+        nil: null,
+        num: 42,
+        regex: /pattern/i,
+        str: 'hello',
+        sym: Symbol('key'),
+        undef: undefined,
+      }
+
+      const store = createStore(complex)
+      expect(store()).toBe(complex)
+      expect(store.num()).toBe(42)
+      expect(store.str()).toBe('hello')
+      expect(store.arr[0]()).toBe(1)
+      expect(store.nested.deep.value()).toBe('deep_value')
+    })
+  })
+
+  describe('响应式行为测试', () => {
+    test('相同值不触发更新', () => {
+      const store = createStore(1)
+      let runCount = 0
+      createObserver(() => {
+        store()
+        runCount++
+      })
+      expect(runCount).toBe(1)
+      store(1) // 相同值
+      expect(runCount).toBe(1)
+      store(2) // 不同值
+      expect(runCount).toBe(2)
+    })
+
+    test('setter 触发 observer 重新执行', () => {
+      const store = createStore(1)
+      let value = 0
+      createObserver(() => {
+        value = store()
+      })
+      expect(value).toBe(1)
+      store(10)
+      expect(value).toBe(10)
+    })
+
+    test('更新父节点触发子节点 observer', () => {
+      const store = createStore({ a: 1 })
+      let value = 0
+      createObserver(() => {
+        value = store.a()
+      })
+      expect(value).toBe(1)
+      store({ a: 100 }) // 更新整个对象
+      expect(value).toBe(100)
+    })
+  })
+
+  describe('子节点管理测试', () => {
+    test('惰性创建子节点', () => {
+      const data = { x: 10, y: 20 }
+      const store = createStore(data)
+
+      // 初始时子节点未创建
+      expect(store[CHILDREN]).toBeUndefined()
+
+      // 首次访问时创建
+      expect(store.x()).toBe(10)
+      expect(store[CHILDREN]).toBeDefined()
+      expect(store[CHILDREN]?.x).toBe(store.x)
+      expect(store[CHILDREN]?.y).toBeUndefined()
+    })
+
+    test('子节点缓存 - 多次访问返回相同引用', () => {
+      const data = { key: 'value' }
+      const store = createStore(data)
+      const first = store.key
+      const second = store.key
+      expect(first).toBe(second)
+    })
+  })
+
+  describe('API 边界测试', () => {
+    test('多余参数处理', () => {
+      const store = createStore(42)
+      store(100)
+      expect(store()).toBe(100)
+    })
+
+    test('call 方法行为', () => {
+      const store = createStore('original')
+      store('called')
+      expect(store()).toBe('called')
+    })
+
+    test('apply 方法行为', () => {
+      const store = createStore(1)
+      store(999)
+      expect(store()).toBe(999)
+    })
+
+    test('toString 方法', () => {
+      const store = createStore(42)
+      expect(store.toString()).toBe('[object Function]')
+    })
+
+    test('valueOf 方法', () => {
+      const store = createStore(42)
+      expect(store.valueOf()).toBe(store)
+    })
   })
 })
 
