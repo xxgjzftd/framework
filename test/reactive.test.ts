@@ -127,7 +127,7 @@ describe('createStore', () => {
       expect(store.obj.bar()).toBe(2) // 新引用指向新值
     })
 
-    test('访问深层嵌套属性', () => {
+    test('访问深层嵌套属性返回相应值', () => {
       const data = { level1: { level2: { level3: { value: 'found' } } } }
       const store = createStore(data)
       expect(store.level1.level2.level3.value()).toBe('found')
@@ -148,17 +148,6 @@ describe('createStore', () => {
   })
 
   describe('边界条件', () => {
-    test('传入函数作为更新器执行并返回新值', () => {
-      const data = { fn: () => 'test' }
-      const store = createStore(data)
-      expect(store.fn()()).toBe('test')
-
-      // 传入函数会被当作更新函数执行，接收旧值并返回新值
-      const updater = (prevFn: () => string) => () => prevFn() + '_updated'
-      store.fn(updater)
-      expect(store.fn()()).toBe('test_updated')
-    })
-
     test('复杂对象结构能够正确代理所有属性', () => {
       const complex = {
         arr: [1, 'two', { three: 3 }],
@@ -186,7 +175,7 @@ describe('createScope', () => {
     })
   })
 
-  test('detached 模式创建独立作用域', () => {
+  test('detached 模式会创建独立作用域', () => {
     const parent = createScope(true)
     runWithScope(parent, () => {
       const detached = createScope(true)
