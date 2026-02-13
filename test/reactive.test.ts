@@ -1,11 +1,9 @@
-import { describe, expect, test, vi } from 'vitest'
+﻿import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import type { Computed, Observer } from '../src/reactive'
+import type { Computed } from '../src/reactive'
 
 import {
   batch,
-  BatchedObservers,
-  COMPUTED,
   createComputed,
   createObserver,
   createScope,
@@ -16,1450 +14,1798 @@ import {
   isObserver,
   isSignal,
   isStoreNode,
-  OBSERVER,
-  OBSERVERS,
-  ObserverState,
   onDispose,
   runObserver,
   runWithScope,
-  SIGNAL,
-  SIGNALS,
-  STORE_NODE,
   syncObserver,
   track,
-  TrackingObserver,
   trigger,
   untrack,
 } from '../src/reactive'
 
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+function createReactiveSamples() {
+  const store = createStore({ a: 1 })
+  const child = store.a
+  const computed = createComputed(() => store.a() * 2)
+  const observer = createObserver(() => {
+    store.a()
+  }, true)
+
+  return { child, computed, observer, store }
+}
+
+const nonReactiveValues: [string, unknown][] = [
+  ['null', null],
+  ['undefined', undefined],
+  ['普通对象', { foo: 'bar' }],
+  ['普通函数', () => 'test'],
+  ['原始值', 42],
+]
+
 describe('createStore', () => {
-  describe('核心契约', () => {
-    test('getter 返回当前值', () => {
-      const data = { a: 1 }
-      const store = createStore(data)
-      expect(store()).toBe(data)
+  describe('核心路径', () => {
+    test('在初始化 store 后，读取应返回初始值', () => {
+      const source = { a: 1 }
+      const store = createStore(source)
+
+      expect(store()).toBe(source)
     })
 
-    test('setter 更新值', () => {
+    test('在写入新值后，读取应返回更新值', () => {
       const store = createStore(1)
+
       store(2)
+
       expect(store()).toBe(2)
     })
 
-    test('函数式 setter 接收旧值返回新值', () => {
+    test('在使用函数式 setter 后，值应基于旧值更新', () => {
       const store = createStore(10)
+
       store((prev) => prev * 2)
+
       expect(store()).toBe(20)
     })
 
-    test('值变化时触发 observer', () => {
-      const store = createStore(1)
-      let runCount = 0
-      createObserver(() => {
-        store()
-        runCount++
-      })
-      expect(runCount).toBe(1)
+    test('在对象属性读取时，getter 应返回对应属性值', () => {
+      const store = createStore({ a: 1, b: 2 })
 
-      store(1) // 相同值不触发
-      expect(runCount).toBe(1)
-
-      store(2) // 不同值触发
-      expect(runCount).toBe(2)
-    })
-  })
-
-  describe('原子值语义', () => {
-    test.each([
-      ['Symbol', Symbol('x')],
-      ['BigInt', 1n],
-      ['Date', new Date()],
-      ['RegExp', /abc/],
-      ['Function', () => 1],
-    ])('%s 类型原样存储', (_, value) => {
-      const store = createStore(value)
-      expect(store()).toBe(value)
-    })
-  })
-
-  describe('可代理值语义', () => {
-    test('object 属性 getter 返回对应属性值', () => {
-      const data = { a: 1, b: 2 }
-      const store = createStore(data)
       expect(store.a()).toBe(1)
       expect(store.b()).toBe(2)
     })
 
-    test('object 属性 setter 只更新对应属性', () => {
+    test('在对象属性写入时，仅目标属性应被更新', () => {
       const store = createStore({ a: 1, b: 2 })
+
       store.a(100)
+
       expect(store.a()).toBe(100)
       expect(store.b()).toBe(2)
     })
 
-    test('数组索引 getter 返回对应元素', () => {
-      const data = [1, 2, 3]
-      const store = createStore(data)
+    test('在数组索引读取时，getter 应返回对应元素', () => {
+      const store = createStore([1, 2, 3])
+
       expect(store[0]()).toBe(1)
       expect(store[1]()).toBe(2)
     })
 
-    test('数组索引 setter 只更新对应元素', () => {
+    test('在数组索引写入时，仅目标索引应被更新', () => {
       const store = createStore([1, 2, 3])
+
       store[1](999)
-      expect(store[1]()).toBe(999)
+
       expect(store[0]()).toBe(1)
+      expect(store[1]()).toBe(999)
       expect(store[2]()).toBe(3)
     })
-  })
 
-  describe('结构响应性', () => {
-    test('更新父节点触发子节点 observer', () => {
+    test('在替换父对象后，子路径读取应反映新数据', () => {
       const store = createStore({ a: 1 })
       let value = 0
+
       createObserver(() => {
         value = store.a()
       })
+
       expect(value).toBe(1)
+
       store({ a: 100 })
+
       expect(value).toBe(100)
     })
 
-    test('更新子节点同步到父节点', () => {
+    test('在更新子路径后，根对象读取应反映更新结果', () => {
       const store = createStore({ obj: { bar: 1 } })
+
       store.obj.bar(999)
+
       expect(store().obj.bar).toBe(999)
     })
 
-    test('访问深层嵌套属性返回相应值', () => {
-      const data = { level1: { level2: { level3: { value: 'found' } } } }
-      const store = createStore(data)
-      expect(store.level1.level2.level3.value()).toBe('found')
+    test('在读取深层嵌套路径时，应返回对应值', () => {
+      const store = createStore({
+        level1: { level2: { level3: { value: 'ok' } } },
+      })
+
+      expect(store.level1.level2.level3.value()).toBe('ok')
+    })
+
+    test('在写入相同值时，依赖观察者应不重新执行', () => {
+      const store = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        store()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      store(1)
+
+      expect(runCount).toBe(1)
+    })
+
+    test('在写入不同值时，依赖观察者应重新执行', () => {
+      const store = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        store()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      store(2)
+
+      expect(runCount).toBe(2)
     })
   })
 
   describe('边界条件', () => {
-    test.each([
-      ['null', null],
-      ['undefined', undefined],
-    ])('%s 值处理', (_, value) => {
-      const store = createStore(value)
-      expect(store()).toBe(value)
+    test('在初值为 null 时，读取应返回 null', () => {
+      const store = createStore<null>(null)
+
+      expect(store()).toBe(null)
     })
 
-    test('空对象处理', () => {
+    test('在初值为 undefined 时，读取应返回 undefined', () => {
+      const store = createStore<undefined>(undefined)
+
+      // eslint-disable-next-line @typescript-eslint/no-confusing-void-expression
+      expect(store()).toBe(undefined)
+    })
+
+    test('在初值为空对象时，读取应保持空结构', () => {
       const store = createStore({})
+
       expect(store()).toEqual({})
       expect(Object.keys(store())).toHaveLength(0)
     })
 
-    test('空数组处理', () => {
-      const store = createStore([])
+    test('在初值为空数组时，读取应保持空结构', () => {
+      const store = createStore<number[]>([])
+
       expect(store()).toEqual([])
       expect(store().length).toBe(0)
     })
 
-    test.each([
-      ['NaN', NaN],
-      ['Infinity', Infinity],
-      ['-Infinity', -Infinity],
-    ])('%s 值存储和读取', (_, value) => {
+    test('在初值为 NaN 时，读取应返回 NaN', () => {
+      const store = createStore(Number.NaN)
+
+      expect(store()).toBeNaN()
+    })
+
+    test('在初值为 Infinity 时，读取应返回 Infinity', () => {
+      const store = createStore(Infinity)
+
+      expect(store()).toBe(Infinity)
+    })
+
+    test('在初值为 -Infinity 时，读取应返回 -Infinity', () => {
+      const store = createStore(-Infinity)
+
+      expect(store()).toBe(-Infinity)
+    })
+
+    test('在初值为 Symbol 时，读取应返回同一引用', () => {
+      const value = Symbol('x')
       const store = createStore(value)
+
+      expect(store()).toBe(value)
+    })
+
+    test('在初值为 BigInt 时，读取应返回同一值', () => {
+      const value = 1n
+      const store = createStore(value)
+
+      expect(store()).toBe(value)
+    })
+
+    test('在初值为 Date 时，读取应返回同一引用', () => {
+      const value = new Date()
+      const store = createStore(value)
+
+      expect(store()).toBe(value)
+    })
+
+    test('在初值为 RegExp 时，读取应返回同一引用', () => {
+      const value = /abc/
+      const store = createStore(value)
+
+      expect(store()).toBe(value)
+    })
+
+    test('在初值为 Function 时，读取应返回同一引用', () => {
+      const value = () => 1
+      const store = createStore(value)
+
       expect(store()).toBe(value)
     })
   })
 
-  describe('失败路径', () => {
-    test('替换对象后旧 store 引用保持原值', () => {
+  describe('回归用例', () => {
+    test('在替换父对象后，旧子节点引用读取应保持旧快照语义', () => {
       const store = createStore({ obj: { bar: 1 } })
       const oldBar = store.obj.bar
-      const oldValue = oldBar()
-      store.obj({ bar: 2 } as { bar: number })
-      expect(oldValue).toBe(1)
+
+      const snapshot = oldBar()
+      store.obj({ bar: 2 })
+
+      expect(snapshot).toBe(1)
       expect(store.obj.bar()).toBe(2)
     })
   })
 })
 
-describe('createScope', () => {
-  test('创建子作用域自动挂载到父作用域', () => {
-    const parent = createScope(true)
-    runWithScope(parent, () => {
-      const child = createScope()
-      expect(parent.children).not.toBeNull()
-      expect(parent.children?.has(child)).toBe(true)
-      expect(child.parent).toBe(parent)
+describe('createComputed', () => {
+  describe('核心路径', () => {
+    test('在首次未读取前，getter 应保持惰性不执行', () => {
+      const source = createStore(1)
+      let computeCount = 0
+
+      createComputed(() => {
+        computeCount++
+        return source() * 2
+      })
+
+      expect(computeCount).toBe(0)
+    })
+
+    test('在首次读取时，computed 应返回计算结果', () => {
+      const source = createStore(1)
+      const doubled = createComputed(() => source() * 2)
+
+      expect(doubled()).toBe(2)
+    })
+
+    test('在依赖未变化时，重复读取应命中缓存', () => {
+      const source = createStore(1)
+      let computeCount = 0
+      const doubled = createComputed(() => {
+        computeCount++
+        return source() * 2
+      })
+
+      expect(doubled()).toBe(2)
+      expect(doubled()).toBe(2)
+      expect(computeCount).toBe(1)
+    })
+
+    test('在依赖变化但未读取前，computed 应延迟到读取时重算', () => {
+      const source = createStore(1)
+      let computeCount = 0
+      const doubled = createComputed(() => {
+        computeCount++
+        return source() * 2
+      })
+
+      expect(doubled()).toBe(2)
+      expect(computeCount).toBe(1)
+
+      source(2)
+
+      expect(computeCount).toBe(1)
+      expect(doubled()).toBe(4)
+      expect(computeCount).toBe(2)
+    })
+
+    test('在 observer 依赖 computed 时，源变化应驱动 observer 更新', () => {
+      const source = createStore(1)
+      const doubled = createComputed(() => source() * 2)
+      let value = 0
+
+      createObserver(() => {
+        value = doubled()
+      })
+
+      expect(value).toBe(2)
+
+      source(5)
+
+      expect(value).toBe(10)
+    })
+
+    test('在多依赖场景下，任一依赖变化应得到正确结果', () => {
+      const a = createStore(1)
+      const b = createStore(2)
+      const sum = createComputed(() => a() + b())
+
+      expect(sum()).toBe(3)
+
+      a(10)
+      expect(sum()).toBe(12)
+
+      b(20)
+      expect(sum()).toBe(30)
+    })
+
+    test('在链式 computed 场景下，上游变化应正确传导', () => {
+      const source = createStore(1)
+      const doubled = createComputed(() => source() * 2)
+      const quadrupled = createComputed(() => doubled() * 2)
+
+      expect(quadrupled()).toBe(4)
+
+      source(3)
+
+      expect(quadrupled()).toBe(12)
+    })
+
+    test('在菱形依赖场景下，结果应保持正确', () => {
+      const source = createStore(1)
+      const left = createComputed(() => source() + 1)
+      const right = createComputed(() => source() + 2)
+      const top = createComputed(() => left() + right())
+
+      expect(top()).toBe(5)
+
+      source(10)
+
+      expect(top()).toBe(23)
+    })
+
+    test('在提供初始值时，getter 应基于上一次值计算', () => {
+      const source = createStore(1)
+      const accumulated = createComputed((prev) => source() * 2 + prev, 100)
+
+      expect(accumulated()).toBe(102)
     })
   })
 
-  test('detached 模式会创建独立作用域', () => {
-    const parent = createScope(true)
-    runWithScope(parent, () => {
-      const detached = createScope(true)
-      expect(parent.children).toBeNull()
-      expect(detached.parent).toBeNull()
+  describe('边界条件', () => {
+    test('在依赖嵌套路径时，路径变化应触发重算', () => {
+      const store = createStore({ user: { age: 20, name: 'test' } })
+      const info = createComputed(
+        () => `${store.user.name()} is ${store.user.age().toFixed()}`,
+      )
+
+      expect(info()).toBe('test is 20')
+
+      store.user.age(30)
+
+      expect(info()).toBe('test is 30')
     })
   })
 
-  test('父作用域销毁时递归清理子作用域', () => {
-    const store = createStore(0)
-    let count = 0
+  describe('异常路径', () => {
+    test('在自循环依赖时，读取应抛出循环依赖错误', () => {
+      let computed!: Computed<number>
+      // eslint-disable-next-line prefer-const
+      computed = createComputed(() => computed() + 1)
 
-    const parent = createScope(true)
-    runWithScope(parent, () => {
-      const child = createScope()
-      runWithScope(child, () => {
-        createObserver(() => {
-          store()
-          count++
+      expect(() => computed()).toThrow(
+        'Circular dependency detected in computed',
+      )
+    })
+
+    test('在间接循环依赖时，读取应抛出循环依赖错误', () => {
+      let a!: Computed<number>
+      // eslint-disable-next-line prefer-const
+      let b!: Computed<number>
+
+      // eslint-disable-next-line prefer-const
+      a = createComputed(() => b() + 1)
+      b = createComputed(() => a() + 1)
+
+      expect(() => a()).toThrow('Circular dependency detected in computed')
+    })
+  })
+
+  describe('回归用例', () => {
+    test('在 computed 输出不变时，下游 observer 应不重新执行', () => {
+      const source = createStore(1)
+      const isPositive = createComputed(() => source() > 0)
+      let runCount = 0
+
+      createObserver(() => {
+        isPositive()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      source(2)
+
+      expect(runCount).toBe(1)
+
+      source(-1)
+
+      expect(runCount).toBe(2)
+    })
+
+    test('在条件依赖切换后，旧分支变化应不再触发下游更新', () => {
+      const condition = createStore(true)
+      const a = createStore(1)
+      const b = createStore(2)
+      const selected = createComputed(() => (condition() ? a() : b()))
+      let runCount = 0
+
+      createObserver(() => {
+        selected()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      a(10)
+      expect(runCount).toBe(2)
+
+      b(20)
+      expect(runCount).toBe(2)
+
+      condition(false)
+      expect(runCount).toBe(3)
+
+      a(100)
+      expect(runCount).toBe(3)
+
+      b(200)
+      expect(runCount).toBe(4)
+    })
+
+    test('在后代与非后代 computed 混合依赖下，更新次数应保持稳定', () => {
+      const source = createStore(1)
+      let observerRunCount = 0
+      let descendantComputedRunCount = 0
+      let nonDescendantComputedRunCount = 0
+
+      const nonDescendantComputed = createComputed(() => {
+        nonDescendantComputedRunCount++
+        return source() * 2
+      })
+
+      createObserver(() => {
+        const descendantComputed = createComputed(() => {
+          descendantComputedRunCount++
+          return source() * 2
         })
+
+        descendantComputed()
+        nonDescendantComputed()
+        observerRunCount++
       })
+
+      expect(observerRunCount).toBe(1)
+      expect(descendantComputedRunCount).toBe(1)
+      expect(nonDescendantComputedRunCount).toBe(1)
+
+      source(2)
+
+      expect(observerRunCount).toBe(2)
+      expect(descendantComputedRunCount).toBe(2)
+      expect(nonDescendantComputedRunCount).toBe(2)
     })
-
-    expect(count).toBe(1)
-    store(1)
-    expect(count).toBe(2)
-
-    dispose(parent)
-    store(2)
-    expect(count).toBe(2)
-  })
-
-  test('父作用域销毁不影响 detached 子作用域', () => {
-    const store = createStore(0)
-    let count = 0
-
-    const parent = createScope(true)
-    const detached = createScope(true)
-    runWithScope(parent, () => {
-      runWithScope(detached, () => {
-        createObserver(() => {
-          store()
-          count++
-        })
-      })
-    })
-
-    expect(count).toBe(1)
-    store(1)
-    expect(count).toBe(2)
-
-    dispose(parent)
-    store(2)
-    expect(count).toBe(3)
-
-    dispose(detached)
-    store(3)
-    expect(count).toBe(3)
-  })
-
-  test('隔离作用域内创建的 observer 不影响外部', () => {
-    const store = createStore(0)
-    let innerCount = 0
-
-    const scope = createScope()
-    runWithScope(scope, () => {
-      createObserver(() => {
-        store()
-        innerCount++
-      })
-    })
-
-    expect(innerCount).toBe(1)
-    store(1)
-    expect(innerCount).toBe(2)
-  })
-
-  test('dispose 清理作用域内所有 observer', () => {
-    const store = createStore(0)
-    let count = 0
-
-    const scope = createScope()
-    runWithScope(scope, () => {
-      createObserver(() => {
-        store()
-        count++
-      })
-      expect(count).toBe(1)
-    })
-    dispose(scope)
-
-    store(1)
-    expect(count).toBe(1)
-  })
-})
-
-describe('runWithScope', () => {
-  test('runWithScope 在指定作用域内执行回调', () => {
-    const scope = createScope(true)
-    let executed = false
-    runWithScope(scope, () => {
-      executed = true
-    })
-    expect(executed).toBe(true)
-  })
-
-  test('runWithScope 返回回调函数的返回值', () => {
-    const scope = createScope(true)
-    const result = runWithScope(scope, () => 'hello')
-    expect(result).toBe('hello')
-  })
-})
-
-describe('dispose', () => {
-  test('dispose 从所有 store 移除 observer 依赖', () => {
-    const store = createStore(1)
-    const observer = createObserver(() => {
-      store()
-    })
-    expect(store[OBSERVERS]?.has(observer)).toBe(true)
-    dispose(observer)
-    expect(store[OBSERVERS]?.has(observer)).toBe(false)
-  })
-
-  test('dispose 清空 observer 的依赖信号集合', () => {
-    const store = createStore(1)
-    const observer = createObserver(() => {
-      store()
-    })
-    expect(observer[SIGNALS]).not.toBeNull()
-    dispose(observer)
-    expect(observer[SIGNALS]).toBeNull()
-  })
-
-  test('dispose 正确处理无依赖的 observer', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(() => {
-      dispose(observer)
-    }).not.toThrow()
-  })
-
-  test('dispose 依次执行所有清理函数', () => {
-    const disposer1 = vi.fn()
-    const disposer2 = vi.fn()
-    const observer = createObserver(() => {
-      onDispose(disposer1)
-      onDispose(disposer2)
-    })
-    expect(disposer1).not.toHaveBeenCalled()
-    expect(disposer2).not.toHaveBeenCalled()
-    dispose(observer)
-    expect(disposer1).toHaveBeenCalledTimes(1)
-    expect(disposer2).toHaveBeenCalledTimes(1)
-  })
-
-  test('dispose 清空 observer 的清理函数列表', () => {
-    const observer = createObserver(() => {
-      onDispose(() => {
-        /* empty */
-      })
-    })
-    expect(observer.disposers).not.toBeNull()
-    dispose(observer)
-    expect(observer.disposers).toBeNull()
-  })
-
-  test('dispose 将 observer 状态重置为 SYNCED', () => {
-    const store = createStore(1)
-    const observer = createObserver(() => {
-      store()
-    })
-
-    batch(() => {
-      store(2)
-      expect(observer.state).toBe(ObserverState.STALE)
-      dispose(observer)
-      expect(observer.state).toBe(ObserverState.SYNCED)
-    })
-  })
-
-  test('dispose 递归清理所有子孙作用域', () => {
-    const disposer = vi.fn()
-    const parentObserver = createObserver(() => {
-      createObserver(() => {
-        onDispose(disposer)
-      })
-    })
-    expect(disposer).not.toHaveBeenCalled()
-    dispose(parentObserver)
-    expect(disposer).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('onDispose', () => {
-  test('onDispose 注册的函数在 dispose 时执行', () => {
-    const disposer = vi.fn()
-    const observer = createObserver(() => {
-      onDispose(disposer)
-    })
-    expect(disposer).not.toHaveBeenCalled()
-    dispose(observer)
-    expect(disposer).toHaveBeenCalledTimes(1)
-  })
-
-  test('observer 重新执行前调用已注册的清理函数', () => {
-    const store = createStore(1)
-    const disposer = vi.fn()
-    createObserver(() => {
-      onDispose(disposer)
-      store()
-    })
-    expect(disposer).not.toHaveBeenCalled()
-    store(2)
-    expect(disposer).toHaveBeenCalledTimes(1)
-  })
-
-  test('多个清理函数按注册顺序依次执行', () => {
-    const order: number[] = []
-    const observer = createObserver(() => {
-      onDispose(() => order.push(1))
-      onDispose(() => order.push(2))
-      onDispose(() => order.push(3))
-    })
-    dispose(observer)
-    expect(order).toEqual([1, 2, 3])
-  })
-
-  test('ActiveScope 为空时 onDispose 不执行任何操作', () => {
-    expect(() => {
-      onDispose(() => {
-        /* empty */
-      })
-    }).not.toThrow()
-  })
-
-  test('每次 observer 执行都重新注册清理函数', () => {
-    const store = createStore(1)
-    const disposer = vi.fn()
-    createObserver(() => {
-      onDispose(disposer)
-      store()
-    })
-    store(2)
-    expect(disposer).toHaveBeenCalledTimes(1)
-    store(3)
-    expect(disposer).toHaveBeenCalledTimes(2)
   })
 })
 
 describe('createObserver', () => {
-  test('默认立即执行回调', () => {
-    const fn = vi.fn()
-    createObserver(fn)
-    expect(fn).toHaveBeenCalledTimes(1)
-  })
+  describe('核心路径', () => {
+    test('在默认模式下，创建 observer 应立即执行回调', () => {
+      const callback = vi.fn()
 
-  test('lazy 模式不立即执行', () => {
-    const fn = vi.fn()
-    createObserver(fn, true)
-    expect(fn).not.toHaveBeenCalled()
-  })
+      createObserver(callback)
 
-  test('lazy 模式初始状态为 STALE', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(observer.state).toBe(ObserverState.STALE)
-  })
-
-  test('执行后状态为 SYNCED', () => {
-    const observer = createObserver(() => {
-      /* empty */
+      expect(callback).toHaveBeenCalledTimes(1)
     })
-    expect(observer.state).toBe(ObserverState.SYNCED)
-  })
 
-  test('lazy 模式 observer 初始状态正确', () => {
-    const observer = createObserver(() => {
-      /* empty */
-    }, true)
-    expect(observer.level).toBe(0)
-    expect(observer.parent).toBeNull()
-    expect(observer.children).toBeNull()
-    expect(observer[SIGNALS]).toBeNull()
-    expect(observer.disposers).toBeNull()
-  })
+    test('在 lazy 模式下，创建 observer 应不立即执行回调', () => {
+      const callback = vi.fn()
 
-  test('返回 observer 对象', () => {
-    const observer = createObserver(() => {
-      /* empty */
+      createObserver(callback, true)
+
+      expect(callback).not.toHaveBeenCalled()
     })
-    expect(observer).toBeDefined()
-    expect(observer.callback).toBeDefined()
-  })
 
-  test('自动追踪依赖', () => {
-    const store = createStore(1)
-    let value = 0
-    createObserver(() => {
-      value = store()
+    test('在 observer 读取单个 store 时，store 变化应触发重跑', () => {
+      const store = createStore(1)
+      let value = 0
+
+      createObserver(() => {
+        value = store()
+      })
+
+      expect(value).toBe(1)
+
+      store(10)
+
+      expect(value).toBe(10)
     })
-    expect(value).toBe(1)
-    store(10)
-    expect(value).toBe(10)
-  })
 
-  test('响应多个 store 变化', () => {
-    const store1 = createStore(1)
-    const store2 = createStore(2)
-    let sum = 0
-    createObserver(() => {
-      sum = store1() + store2()
+    test('在 observer 读取多个 store 时，任一 store 变化都应触发重跑', () => {
+      const store1 = createStore(1)
+      const store2 = createStore(2)
+      let sum = 0
+
+      createObserver(() => {
+        sum = store1() + store2()
+      })
+
+      expect(sum).toBe(3)
+
+      store1(10)
+      expect(sum).toBe(12)
+
+      store2(20)
+      expect(sum).toBe(30)
     })
-    expect(sum).toBe(3)
-    store1(10)
-    expect(sum).toBe(12)
-    store2(20)
-    expect(sum).toBe(30)
   })
 
-  test('清理函数正常工作', () => {
-    const store = createStore(1)
-    const disposer = vi.fn()
-    createObserver(() => {
-      onDispose(disposer)
-      store()
+  describe('异常路径', () => {
+    test('在回调抛出异常时，创建 observer 应向外抛错', () => {
+      expect(() => {
+        createObserver(() => {
+          throw new Error('observer error')
+        })
+      }).toThrow('observer error')
     })
-    expect(disposer).not.toHaveBeenCalled()
-    store(2)
-    expect(disposer).toHaveBeenCalledTimes(1)
   })
 
-  test('嵌套创建建立正确的父子关系', () => {
-    let childObserver: null | Observer = null
-    const parentObserver = createObserver(() => {
-      childObserver = createObserver(() => {
-        /* empty */
-      }, true)
+  describe('回归用例', () => {
+    test('在依赖切换后，旧依赖变化应不再触发 observer', () => {
+      const a = createStore(1)
+      const b = createStore(2)
+      const useA = createStore(true)
+      let runCount = 0
+
+      createObserver(() => {
+        runCount++
+        if (useA()) {
+          a()
+        } else {
+          b()
+        }
+      })
+
+      expect(runCount).toBe(1)
+
+      a(10)
+      expect(runCount).toBe(2)
+
+      b(20)
+      expect(runCount).toBe(2)
+
+      useA(false)
+      expect(runCount).toBe(3)
+
+      a(100)
+      expect(runCount).toBe(3)
+
+      b(200)
+      expect(runCount).toBe(4)
     })
-    expect(childObserver).not.toBeNull()
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(childObserver!.parent).toBe(parentObserver)
-    expect(parentObserver.level).toBe(0)
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(childObserver!.level).toBe(1)
-    expect(parentObserver.children).not.toBeNull()
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(parentObserver.children!.has(childObserver!)).toBe(true)
-  })
 
-  test('清理父 observer 时清理子 observer', () => {
-    const disposer = vi.fn()
-    const parentObserver = createObserver(() => {
+    test('在 observer 重跑前，已注册清理函数应先执行', () => {
+      const store = createStore(1)
+      const disposer = vi.fn()
+
       createObserver(() => {
         onDispose(disposer)
-      })
-    })
-    expect(disposer).not.toHaveBeenCalled()
-    dispose(parentObserver)
-    expect(disposer).toHaveBeenCalledTimes(1)
-  })
-
-  test('多层嵌套 observer', () => {
-    let level1: null | Observer = null
-    let level2: null | Observer = null
-    const root = createObserver(() => {
-      level1 = createObserver(() => {
-        level2 = createObserver(() => {
-          /* empty */
-        }, true)
-      })
-    })
-    expect(root.level).toBe(0)
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(level1!.level).toBe(1)
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(level2!.level).toBe(2)
-  })
-
-  test('追踪函数内读取的所有 store', () => {
-    const store1 = createStore(1)
-    const store2 = createStore(2)
-    let sum = 0
-    const observer = createObserver(() => {
-      sum = store1() + store2()
-    })
-    expect(sum).toBe(3)
-    expect(observer[SIGNALS]?.size).toBe(2)
-    store1(10)
-    expect(sum).toBe(12)
-    store2(20)
-    expect(sum).toBe(30)
-  })
-
-  test('重新执行后停止追踪旧 store（依赖清理）', () => {
-    const store1 = createStore(1)
-    const store2 = createStore(2)
-    let useStore1 = true
-    let runCount = 0
-    createObserver(() => {
-      runCount++
-      if (useStore1) {
-        store1()
-      } else {
-        store2()
-      }
-    })
-    expect(runCount).toBe(1)
-    store1(10)
-    expect(runCount).toBe(2)
-    useStore1 = false
-    store1(20)
-    expect(runCount).toBe(3)
-    store1(30)
-    expect(runCount).toBe(3)
-    store2(100)
-    expect(runCount).toBe(4)
-  })
-
-  test('访问嵌套属性时追踪父节点', () => {
-    const store = createStore({ a: { b: 1 } })
-    let value = 0
-    createObserver(() => {
-      value = store.a.b()
-    })
-    expect(value).toBe(1)
-    store.a.b(10)
-    expect(value).toBe(10)
-  })
-
-  test('避免重复执行', () => {
-    const store = createStore(1)
-    let parentRunCount = 0
-    let childRunCount = 0
-    createObserver(() => {
-      createObserver(() => {
         store()
-        childRunCount++
       })
-      store()
-      parentRunCount++
+
+      expect(disposer).not.toHaveBeenCalled()
+
+      store(2)
+
+      expect(disposer).toHaveBeenCalledTimes(1)
     })
 
-    expect(parentRunCount).toBe(1)
-    expect(childRunCount).toBe(1)
+    test('在 observer 多次重跑时，每轮都应重新注册并执行清理函数', () => {
+      const store = createStore(1)
+      const disposer = vi.fn()
 
-    store(2)
-    expect(parentRunCount).toBe(2)
-    expect(childRunCount).toBe(2)
+      createObserver(() => {
+        onDispose(disposer)
+        store()
+      })
+
+      store(2)
+      expect(disposer).toHaveBeenCalledTimes(1)
+
+      store(3)
+      expect(disposer).toHaveBeenCalledTimes(2)
+    })
+
+    test('在嵌套 observer 读取同一依赖时，单次更新应保持一次级联重跑', () => {
+      const store = createStore(1)
+      let parentRunCount = 0
+      let childRunCount = 0
+
+      createObserver(() => {
+        createObserver(() => {
+          store()
+          childRunCount++
+        })
+
+        store()
+        parentRunCount++
+      })
+
+      expect(parentRunCount).toBe(1)
+      expect(childRunCount).toBe(1)
+
+      store(2)
+
+      expect(parentRunCount).toBe(2)
+      expect(childRunCount).toBe(2)
+    })
   })
 })
 
 describe('runObserver', () => {
-  test('执行 observer 回调', () => {
-    const fn = vi.fn()
-    const observer = createObserver(fn, true)
-    runObserver(observer)
-    expect(fn).toHaveBeenCalledTimes(1)
-  })
+  describe('核心路径', () => {
+    test('在执行 lazy observer 时，runObserver 应触发回调执行', () => {
+      const callback = vi.fn()
+      const observer = createObserver(callback, true)
 
-  test('在执行前清理 observer', () => {
-    const store1 = createStore(1)
-    const store2 = createStore(2)
-    let useStore1 = true
-    const observer = createObserver(() => {
-      if (useStore1) {
-        store1()
-      } else {
-        store2()
-      }
-    }, true)
-    runObserver(observer)
-    expect(store1[OBSERVERS]?.has(observer)).toBe(true)
-    expect(store2[OBSERVERS]).toBeNull()
-    useStore1 = false
-    runObserver(observer)
-    expect(store1[OBSERVERS]?.has(observer)).toBe(false)
-    expect(store2[OBSERVERS]?.has(observer)).toBe(true)
-  })
-
-  test('正确设置和恢复 TrackingObserver', () => {
-    expect(TrackingObserver).toBe(null)
-    let capturedObserver: unknown = null
-    const observer = createObserver(() => {
-      capturedObserver = TrackingObserver
-    }, true)
-    runObserver(observer)
-    expect(capturedObserver).toBe(observer)
-    expect(TrackingObserver).toBe(null)
-  })
-
-  test('嵌套 observer 执行时正确恢复 TrackingObserver', () => {
-    const outerStore = createStore('outer')
-    const innerStore = createStore('inner')
-    let outerObserverRef: unknown = null
-    let innerObserverRef: unknown = null
-
-    const outerObserver = createObserver(() => {
-      outerObserverRef = TrackingObserver
-      outerStore()
-      const innerObserver = createObserver(() => {
-        innerObserverRef = TrackingObserver
-        innerStore()
-      }, true)
-      runObserver(innerObserver)
-    }, true)
-    runObserver(outerObserver)
-
-    expect(outerObserverRef).toBe(outerObserver)
-    expect(innerObserverRef).not.toBe(outerObserver)
-    expect(TrackingObserver).toBe(null)
-  })
-
-  test('observer 抛出错误时正确恢复 TrackingObserver', () => {
-    expect(TrackingObserver).toBe(null)
-    const observer = createObserver(() => {
-      throw new Error('test error')
-    }, true)
-    expect(() => {
       runObserver(observer)
-    }).toThrow('test error')
-    expect(TrackingObserver).toBe(null)
+
+      expect(callback).toHaveBeenCalledTimes(1)
+    })
+
+    test('在依赖值变化后再次执行时，runObserver 应读取到最新值', () => {
+      const source = createStore(1)
+      let value = 0
+      const observer = createObserver(() => {
+        value = source()
+      }, true)
+
+      runObserver(observer)
+      expect(value).toBe(1)
+
+      source(10)
+      runObserver(observer)
+
+      expect(value).toBe(10)
+    })
+  })
+
+  describe('边界条件', () => {
+    test('在回调无依赖时，runObserver 应可重复调用且不抛错', () => {
+      const callback = vi.fn()
+      const observer = createObserver(callback, true)
+
+      expect(() => {
+        runObserver(observer)
+        runObserver(observer)
+      }).not.toThrow()
+
+      expect(callback).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  describe('异常路径', () => {
+    test('在回调抛出异常时，runObserver 应向外抛错', () => {
+      const observer = createObserver(() => {
+        throw new Error('run observer error')
+      }, true)
+
+      expect(() => {
+        runObserver(observer)
+      }).toThrow('run observer error')
+    })
+  })
+
+  describe('回归用例', () => {
+    test('在手动重跑切换依赖后，旧依赖变化应不再触发 observer', () => {
+      const a = createStore(1)
+      const b = createStore(2)
+      let useA = true
+      let runCount = 0
+
+      const observer = createObserver(() => {
+        runCount++
+        if (useA) {
+          a()
+        } else {
+          b()
+        }
+      }, true)
+
+      runObserver(observer)
+      expect(runCount).toBe(1)
+
+      a(10)
+      expect(runCount).toBe(2)
+
+      useA = false
+      runObserver(observer)
+      expect(runCount).toBe(3)
+
+      a(20)
+      expect(runCount).toBe(3)
+
+      b(100)
+      expect(runCount).toBe(4)
+    })
+  })
+})
+
+describe('createScope', () => {
+  describe('核心路径', () => {
+    test('在独立作用域内创建 observer 时，作用域销毁前后应体现生命周期差异', () => {
+      const source = createStore(0)
+      let runCount = 0
+      const scope = createScope(true)
+
+      runWithScope(scope, () => {
+        createObserver(() => {
+          source()
+          runCount++
+        })
+      })
+
+      expect(runCount).toBe(1)
+
+      source(1)
+      expect(runCount).toBe(2)
+
+      dispose(scope)
+
+      source(2)
+      expect(runCount).toBe(2)
+    })
+
+    test('在父作用域内创建子作用域时，销毁父作用域应递归停止子作用域观察者', () => {
+      const source = createStore(0)
+      let runCount = 0
+      const parent = createScope(true)
+
+      runWithScope(parent, () => {
+        const child = createScope()
+
+        runWithScope(child, () => {
+          createObserver(() => {
+            source()
+            runCount++
+          })
+        })
+      })
+
+      expect(runCount).toBe(1)
+
+      source(1)
+      expect(runCount).toBe(2)
+
+      dispose(parent)
+
+      source(2)
+      expect(runCount).toBe(2)
+    })
+  })
+
+  describe('边界条件', () => {
+    test('在 detached 子作用域下，销毁父作用域应不影响 detached 作用域观察者', () => {
+      const source = createStore(0)
+      let runCount = 0
+      const parent = createScope(true)
+      const detached = createScope(true)
+
+      runWithScope(parent, () => {
+        runWithScope(detached, () => {
+          createObserver(() => {
+            source()
+            runCount++
+          })
+        })
+      })
+
+      expect(runCount).toBe(1)
+
+      dispose(parent)
+
+      source(1)
+      expect(runCount).toBe(2)
+
+      dispose(detached)
+
+      source(2)
+      expect(runCount).toBe(2)
+    })
+  })
+})
+
+describe('runWithScope', () => {
+  describe('核心路径', () => {
+    test('在指定作用域执行回调时，回调应被执行', () => {
+      const scope = createScope(true)
+      let executed = false
+
+      runWithScope(scope, () => {
+        executed = true
+      })
+
+      expect(executed).toBe(true)
+    })
+
+    test('在回调返回结果时，runWithScope 应透传返回值', () => {
+      const scope = createScope(true)
+
+      const result = runWithScope(scope, () => 'hello')
+
+      expect(result).toBe('hello')
+    })
+
+    test('在作用域内注册 onDispose 时，销毁该作用域应执行注册函数', () => {
+      const scope = createScope(true)
+      const disposer = vi.fn()
+
+      runWithScope(scope, () => {
+        onDispose(disposer)
+      })
+
+      dispose(scope)
+
+      expect(disposer).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('边界条件', () => {
+    test('在嵌套 runWithScope 后，外层作用域应继续接收后续注册的 disposer', () => {
+      const parent = createScope(true)
+      const child = createScope(true)
+      const calls: string[] = []
+
+      runWithScope(parent, () => {
+        onDispose(() => calls.push('parent-1'))
+
+        runWithScope(child, () => {
+          onDispose(() => calls.push('child'))
+        })
+
+        onDispose(() => calls.push('parent-2'))
+      })
+
+      dispose(child)
+      expect(calls).toEqual(['child'])
+
+      dispose(parent)
+      expect(calls).toEqual(['child', 'parent-1', 'parent-2'])
+    })
+  })
+
+  describe('异常路径', () => {
+    test('在回调抛出异常时，runWithScope 应向外抛错', () => {
+      const scope = createScope(true)
+
+      expect(() => {
+        runWithScope(scope, () => {
+          throw new Error('scope error')
+        })
+      }).toThrow('scope error')
+    })
+  })
+
+  describe('回归用例', () => {
+    test('在嵌套作用域抛错后，外层作用域后续注册的 disposer 仍应正确归属', () => {
+      const outer = createScope(true)
+      const inner = createScope(true)
+      const calls: string[] = []
+
+      runWithScope(outer, () => {
+        onDispose(() => calls.push('outer-1'))
+
+        expect(() => {
+          runWithScope(inner, () => {
+            throw new Error('inner failed')
+          })
+        }).toThrow('inner failed')
+
+        onDispose(() => calls.push('outer-2'))
+      })
+
+      dispose(inner)
+      expect(calls).toEqual([])
+
+      dispose(outer)
+      expect(calls).toEqual(['outer-1', 'outer-2'])
+    })
+  })
+})
+
+describe('onDispose', () => {
+  describe('核心路径', () => {
+    test('在 observer 中注册 disposer 后，dispose observer 应执行该 disposer', () => {
+      const disposer = vi.fn()
+      const observer = createObserver(() => {
+        onDispose(disposer)
+      })
+
+      dispose(observer)
+
+      expect(disposer).toHaveBeenCalledTimes(1)
+    })
+
+    test('在同一作用域注册多个 disposer 时，销毁应按注册顺序执行', () => {
+      const order: number[] = []
+      const scope = createScope(true)
+
+      runWithScope(scope, () => {
+        onDispose(() => order.push(1))
+        onDispose(() => order.push(2))
+        onDispose(() => order.push(3))
+      })
+
+      dispose(scope)
+
+      expect(order).toEqual([1, 2, 3])
+    })
+  })
+
+  describe('边界条件', () => {
+    test('在无活动作用域时，调用 onDispose 应不抛错', () => {
+      expect(() => {
+        onDispose(() => {
+          /* no-op */
+        })
+      }).not.toThrow()
+    })
+  })
+})
+
+describe('dispose', () => {
+  describe('核心路径', () => {
+    test('在销毁 observer 后，依赖变化应不再触发该 observer', () => {
+      const source = createStore(1)
+      let runCount = 0
+
+      const observer = createObserver(() => {
+        source()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      dispose(observer)
+
+      source(2)
+
+      expect(runCount).toBe(1)
+    })
+
+    test('在销毁作用域后，作用域内 observer 应全部停止响应', () => {
+      const source = createStore(1)
+      let runCount1 = 0
+      let runCount2 = 0
+      const scope = createScope(true)
+
+      runWithScope(scope, () => {
+        createObserver(() => {
+          source()
+          runCount1++
+        })
+        createObserver(() => {
+          source()
+          runCount2++
+        })
+      })
+
+      expect(runCount1).toBe(1)
+      expect(runCount2).toBe(1)
+
+      dispose(scope)
+
+      source(2)
+
+      expect(runCount1).toBe(1)
+      expect(runCount2).toBe(1)
+    })
+  })
+
+  describe('边界条件', () => {
+    test('在销毁空作用域时，dispose 应不抛错', () => {
+      const scope = createScope(true)
+
+      expect(() => {
+        dispose(scope)
+      }).not.toThrow()
+    })
+
+    test('在重复销毁同一作用域时，dispose 应保持幂等', () => {
+      const disposer = vi.fn()
+      const scope = createScope(true)
+
+      runWithScope(scope, () => {
+        onDispose(disposer)
+      })
+
+      dispose(scope)
+      dispose(scope)
+
+      expect(disposer).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('异常路径', () => {
+    test('在 disposer 抛出异常时，dispose 应向外抛错', () => {
+      const scope = createScope(true)
+
+      runWithScope(scope, () => {
+        onDispose(() => {
+          throw new Error('dispose error')
+        })
+      })
+
+      expect(() => {
+        dispose(scope)
+      }).toThrow('dispose error')
+    })
+  })
+
+  describe('回归用例', () => {
+    test('在父作用域与 detached 子作用域并存时，销毁父作用域应仅影响挂载作用域', () => {
+      const source = createStore(0)
+      let mountedRuns = 0
+      let detachedRuns = 0
+      const parent = createScope(true)
+      const detached = createScope(true)
+
+      runWithScope(parent, () => {
+        createObserver(() => {
+          source()
+          mountedRuns++
+        })
+
+        runWithScope(detached, () => {
+          createObserver(() => {
+            source()
+            detachedRuns++
+          })
+        })
+      })
+
+      expect(mountedRuns).toBe(1)
+      expect(detachedRuns).toBe(1)
+
+      dispose(parent)
+
+      source(1)
+
+      expect(mountedRuns).toBe(1)
+      expect(detachedRuns).toBe(2)
+
+      dispose(detached)
+
+      source(2)
+
+      expect(detachedRuns).toBe(2)
+    })
+
+    test('在多层作用域嵌套时，销毁根作用域应递归清理所有后代观察者', () => {
+      const source = createStore(0)
+      let runCount = 0
+      const root = createScope(true)
+
+      runWithScope(root, () => {
+        const level1 = createScope()
+
+        runWithScope(level1, () => {
+          const level2 = createScope()
+
+          runWithScope(level2, () => {
+            createObserver(() => {
+              source()
+              runCount++
+            })
+          })
+        })
+      })
+
+      expect(runCount).toBe(1)
+
+      dispose(root)
+
+      source(1)
+
+      expect(runCount).toBe(1)
+    })
   })
 })
 
 describe('track', () => {
-  test('无 ActiveScope 时 track 不做任何操作', () => {
-    const store = createStore(1)
-    track(store)
-    expect(store[OBSERVERS]).toBeNull()
+  describe('核心路径', () => {
+    test('在 observer 回调内显式 track store 时，store 变化应触发重跑', () => {
+      const source = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        track(source)
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      source(2)
+
+      expect(runCount).toBe(2)
+    })
+
+    test('在 observer 回调内显式 track 多个 store 时，任一变化都应触发重跑', () => {
+      const a = createStore(1)
+      const b = createStore(2)
+      let runCount = 0
+
+      createObserver(() => {
+        track(a)
+        track(b)
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      a(10)
+      expect(runCount).toBe(2)
+
+      b(20)
+      expect(runCount).toBe(3)
+    })
   })
 
-  test('将 observer 添加到 store 的 OBSERVERS 集合', () => {
-    const store = createStore(1)
-    const observer = createObserver(() => {
-      store()
-    })
-    expect(store[OBSERVERS]).toBeDefined()
-    expect(store[OBSERVERS]?.has(observer)).toBe(true)
-  })
+  describe('边界条件', () => {
+    test('在无追踪上下文中调用 track 时，后续 trigger 应不影响无依赖 observer', () => {
+      const source = createStore(1)
+      let runCount = 0
 
-  test('将 store 添加到 observer 的 SIGNALS 集合', () => {
-    const store = createStore(1)
-    const observer = createObserver(() => {
-      store()
-    })
-    expect(observer[SIGNALS]).toBeDefined()
-    expect(observer[SIGNALS]?.has(store)).toBe(true)
-  })
+      track(source)
 
-  test('递归追踪父节点', () => {
-    const store = createStore({ a: { b: 1 } })
-    const observer = createObserver(() => {
-      store.a.b()
+      createObserver(() => {
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      trigger(source)
+
+      expect(runCount).toBe(1)
     })
-    expect(store[OBSERVERS]?.has(observer)).toBe(true)
-    expect(store.a[OBSERVERS]?.has(observer)).toBe(true)
-    expect(store.a.b[OBSERVERS]?.has(observer)).toBe(true)
+
+    test('在显式 track 子路径时，替换父对象应触发依赖更新', () => {
+      const source = createStore({ a: { b: 1 } })
+      let value = 0
+
+      createObserver(() => {
+        track(source.a.b)
+        value = untrack(() => source.a.b())
+      })
+
+      expect(value).toBe(1)
+
+      source({ a: { b: 2 } })
+
+      expect(value).toBe(2)
+    })
   })
 })
 
 describe('trigger', () => {
-  test('执行所有观察该 store 的 observer', () => {
-    const store = createStore(1)
-    let runCount = 0
-    createObserver(() => {
-      store()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-    trigger(store)
-    expect(runCount).toBe(2)
-  })
+  describe('核心路径', () => {
+    test('在手动 trigger 被观察 store 时，observer 应重新执行', () => {
+      const source = createStore(1)
+      let runCount = 0
 
-  test('store 无 observer 时 trigger 不做任何操作', () => {
-    const store = createStore(1)
-    expect(() => {
-      trigger(store)
-    }).not.toThrow()
-  })
+      createObserver(() => {
+        source()
+        runCount++
+      })
 
-  test('多个 observer 可以观察同一个 store', () => {
-    const store = createStore(1)
-    let count1 = 0
-    let count2 = 0
-    createObserver(() => {
-      store()
-      count1++
-    })
-    createObserver(() => {
-      store()
-      count2++
-    })
-    expect(count1).toBe(1)
-    expect(count2).toBe(1)
-    trigger(store)
-    expect(count1).toBe(2)
-    expect(count2).toBe(2)
-  })
+      expect(runCount).toBe(1)
 
-  test('将直接依赖 observer 标记为 STALE', () => {
-    const store = createStore(1)
-    const observer = createObserver(() => {
-      store()
-    })
-    expect(observer.state).toBe(ObserverState.SYNCED)
+      trigger(source)
 
-    batch(() => {
-      trigger(store)
-      expect(observer.state).toBe(ObserverState.STALE)
+      expect(runCount).toBe(2)
+    })
+
+    test('在同一 store 存在多个 observer 时，trigger 应使全部 observer 重跑', () => {
+      const source = createStore(1)
+      let runCount1 = 0
+      let runCount2 = 0
+
+      createObserver(() => {
+        source()
+        runCount1++
+      })
+
+      createObserver(() => {
+        source()
+        runCount2++
+      })
+
+      expect(runCount1).toBe(1)
+      expect(runCount2).toBe(1)
+
+      trigger(source)
+
+      expect(runCount1).toBe(2)
+      expect(runCount2).toBe(2)
     })
   })
 
-  test('将间接依赖 observer 标记为 UNRESOLVED', () => {
-    const store = createStore(1)
-    const computed = createComputed(() => store() * 2)
-    const observer = createObserver(() => {
-      computed()
-    })
-    expect(observer.state).toBe(ObserverState.SYNCED)
+  describe('边界条件', () => {
+    test('在 store 没有 observer 时，trigger 应不抛错', () => {
+      const source = createStore(1)
 
-    batch(() => {
-      trigger(store)
-      expect(computed.state).toBe(ObserverState.STALE)
-      expect(observer.state).toBe(ObserverState.UNRESOLVED)
+      expect(() => {
+        trigger(source)
+      }).not.toThrow()
     })
   })
 
-  test('链式传播 UNRESOLVED 状态', () => {
-    const store = createStore(1)
-    const computed1 = createComputed(() => store() * 2)
-    const computed2 = createComputed(() => computed1() + 1)
-    const observer = createObserver(() => {
-      computed2()
-    })
+  describe('回归用例', () => {
+    test('在 trigger 导致 computed 输出不变时，下游 observer 应不重新执行', () => {
+      const source = createStore(15)
+      const clamped = createComputed(() => Math.min(source(), 10))
+      let runCount = 0
 
-    batch(() => {
-      trigger(store)
-      expect(computed1.state).toBe(ObserverState.STALE)
-      expect(computed2.state).toBe(ObserverState.UNRESOLVED)
-      expect(observer.state).toBe(ObserverState.UNRESOLVED)
+      createObserver(() => {
+        clamped()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      trigger(source)
+
+      expect(runCount).toBe(1)
     })
   })
 })
 
 describe('syncObserver', () => {
-  test('已同步的 observer 不重复执行', () => {
-    const store = createStore(1)
-    let runCount = 0
-    const observer = createObserver(() => {
-      store()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-    expect(observer.state).toBe(ObserverState.SYNCED)
-    syncObserver(observer)
-    expect(runCount).toBe(1)
-  })
+  describe('核心路径', () => {
+    test('在同步 lazy observer 时，syncObserver 应触发首次执行', () => {
+      const source = createStore(1)
+      let value = 0
+      const observer = createObserver(() => {
+        value = source()
+      }, true)
 
-  test('STALE 状态 observer 执行后变为 SYNCED', () => {
-    const store = createStore(1)
-    const observer = createObserver(() => {
-      store()
-    }, true)
-    syncObserver(observer)
-    expect(observer.state).toBe(ObserverState.SYNCED)
-  })
+      syncObserver(observer)
 
-  test('UNRESOLVED 状态 observer 依赖 computed 未变时不重新执行', () => {
-    const store = createStore(15)
-    const clamped = createComputed(() => Math.min(store(), 10))
-    let runCount = 0
-    const observer = createObserver(() => {
-      clamped()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-    expect(clamped()).toBe(10)
-
-    batch(() => {
-      store(20)
-      expect(observer.state).toBe(ObserverState.UNRESOLVED)
-    })
-    expect(runCount).toBe(1)
-    expect(clamped()).toBe(10)
-    expect(observer.state).toBe(ObserverState.SYNCED)
-  })
-
-  test('UNRESOLVED 状态 observer 依赖 computed 变化时重新执行', () => {
-    const store = createStore(5)
-    const doubled = createComputed(() => store() * 2)
-    let runCount = 0
-    const observer = createObserver(() => {
-      doubled()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-
-    batch(() => {
-      store(10)
-      expect(observer.state).toBe(ObserverState.UNRESOLVED)
-    })
-    expect(runCount).toBe(2)
-    expect(observer.state).toBe(ObserverState.SYNCED)
-  })
-
-  test('祖先链同步 - 从顶层开始向下同步', () => {
-    const store = createStore(1)
-    let parentRunCount = 0
-    let childRunCount = 0
-    let childObserver: null | Observer = null
-
-    createObserver(() => {
-      store()
-      parentRunCount++
-      childObserver = createObserver(() => {
-        store()
-        childRunCount++
-      })
-    })
-    expect(parentRunCount).toBe(1)
-    expect(childRunCount).toBe(1)
-
-    batch(() => {
-      store(2)
-      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-      expect(childObserver!.state).toBe(ObserverState.STALE)
-    })
-    expect(parentRunCount).toBe(2)
-    expect(childRunCount).toBe(2)
-  })
-})
-
-describe('createComputed', () => {
-  test('创建基础 computed', () => {
-    const store = createStore(1)
-    const doubled = createComputed(() => store() * 2)
-    expect(doubled()).toBe(2)
-  })
-
-  test('依赖未变时访问不重新计算', () => {
-    const store = createStore(1)
-    let computeCount = 0
-    const doubled = createComputed(() => {
-      computeCount++
-      return store() * 2
-    })
-    doubled()
-    expect(computeCount).toBe(1)
-    doubled()
-    expect(computeCount).toBe(1)
-  })
-
-  test('依赖变化时延迟计算', () => {
-    const store = createStore(1)
-    let computeCount = 0
-    const doubled = createComputed(() => {
-      computeCount++
-      return store() * 2
-    })
-    expect(computeCount).toBe(0)
-    expect(doubled()).toBe(2)
-    expect(computeCount).toBe(1)
-    store(2)
-    expect(computeCount).toBe(1)
-    expect(doubled()).toBe(4)
-    expect(computeCount).toBe(2)
-  })
-
-  test('可被 observer 追踪', () => {
-    const store = createStore(1)
-    const doubled = createComputed(() => store() * 2)
-    let value = 0
-    createObserver(() => {
-      value = doubled()
-    })
-    expect(value).toBe(2)
-    store(5)
-    expect(value).toBe(10)
-  })
-
-  test('链式依赖', () => {
-    const store = createStore(1)
-    const doubled = createComputed(() => store() * 2)
-    const quadrupled = createComputed(() => doubled() * 2)
-    expect(quadrupled()).toBe(4)
-    store(3)
-    expect(quadrupled()).toBe(12)
-  })
-
-  test('多依赖', () => {
-    const a = createStore(1)
-    const b = createStore(2)
-    const sum = createComputed(() => a() + b())
-    expect(sum()).toBe(3)
-    a(10)
-    expect(sum()).toBe(12)
-    b(20)
-    expect(sum()).toBe(30)
-  })
-
-  test('带初始值', () => {
-    const store = createStore(1)
-    const doubled = createComputed((prev) => {
-      return store() * 2 + prev
-    }, 100)
-    expect(doubled()).toBe(102)
-  })
-
-  test('值未变时不触发下游 observer', () => {
-    const store = createStore(1)
-    const isPositive = createComputed(() => store() > 0)
-    let runCount = 0
-    createObserver(() => {
-      isPositive()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-    store(2)
-    expect(runCount).toBe(1)
-    store(-1)
-    expect(runCount).toBe(2)
-  })
-
-  test('嵌套属性依赖', () => {
-    const store = createStore({ user: { age: 20, name: 'test' } })
-    const info = createComputed(
-      () => `${store.user.name()} is ${store.user.age().toFixed()}`,
-    )
-    expect(info()).toBe('test is 20')
-    store.user.age(30)
-    expect(info()).toBe('test is 30')
-  })
-
-  test('循环依赖检测 - 自引用', () => {
-    const computed: Computed<number> = createComputed(() => computed() + 1)
-    expect(() => computed()).toThrow('Circular dependency detected in computed')
-  })
-
-  test('循环依赖检测 - 间接引用', () => {
-    const a: Computed<number> = createComputed(() => b() + 1)
-    const b: Computed<number> = createComputed(() => a() + 1)
-    expect(() => a()).toThrow('Circular dependency detected in computed')
-  })
-
-  test('菱形依赖', () => {
-    const source = createStore(1)
-    const left = createComputed(() => source() + 1)
-    const right = createComputed(() => source() + 2)
-    const top = createComputed(() => left() + right())
-    expect(top()).toBe(5)
-    source(10)
-    expect(top()).toBe(23)
-  })
-
-  test('条件依赖切换', () => {
-    const condition = createStore(true)
-    const a = createStore(1)
-    const b = createStore(2)
-    let runCount = 0
-    createObserver(() => {
-      runCount++
-      if (condition()) {
-        a()
-      } else {
-        b()
-      }
-    })
-    expect(runCount).toBe(1)
-
-    a(10)
-    expect(runCount).toBe(2)
-    b(20)
-    expect(runCount).toBe(2)
-
-    condition(false)
-    expect(runCount).toBe(3)
-
-    a(100)
-    expect(runCount).toBe(3)
-    b(200)
-    expect(runCount).toBe(4)
-  })
-
-  test('值相同时不触发下游更新', () => {
-    const store = createStore(5)
-    const clamped = createComputed(() => Math.min(store(), 10))
-    let runCount = 0
-    createObserver(() => {
-      clamped()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-
-    store(3)
-    expect(runCount).toBe(2)
-
-    store(15)
-    expect(runCount).toBe(3)
-    expect(clamped()).toBe(10)
-
-    store(20)
-    expect(runCount).toBe(3)
-    expect(clamped()).toBe(10)
-  })
-
-  test('依赖后代 computed', () => {
-    const store = createStore(1)
-    let observerRunCount = 0
-    let computedRunCount = 0
-    createObserver(() => {
-      const computed = createComputed(() => {
-        computedRunCount++
-        return store() * 2
-      })
-      computed()
-      observerRunCount++
+      expect(value).toBe(1)
     })
 
-    expect(observerRunCount).toBe(1)
-    expect(computedRunCount).toBe(1)
+    test('在 observer 已同步后再次调用 syncObserver 时，回调应不重复执行', () => {
+      const source = createStore(1)
+      let runCount = 0
+      const observer = createObserver(() => {
+        source()
+        runCount++
+      }, true)
 
-    store(2)
-    expect(observerRunCount).toBe(2)
-    expect(computedRunCount).toBe(3)
-  })
+      syncObserver(observer)
+      syncObserver(observer)
 
-  test('依赖非后代 computed', () => {
-    const store = createStore(1)
-    let observerRunCount = 0
-    let computedRunCount = 0
-    const computed = createComputed(() => {
-      computedRunCount++
-      return store() * 2
-    })
-    createObserver(() => {
-      computed()
-      observerRunCount++
-    })
-    expect(observerRunCount).toBe(1)
-    expect(computedRunCount).toBe(1)
-
-    store(2)
-    expect(observerRunCount).toBe(2)
-    expect(computedRunCount).toBe(2)
-  })
-
-  test('依赖后代和非后代 computed', () => {
-    const store = createStore(1)
-    let observerRunCount = 0
-    let descendantComputedRunCount = 0
-    let nonDescendantComputedRunCount = 0
-    const nonDescendantComputed = createComputed(() => {
-      nonDescendantComputedRunCount++
-      return store() * 2
-    })
-    createObserver(() => {
-      const descendantComputed = createComputed(() => {
-        descendantComputedRunCount++
-        return store() * 2
-      })
-      descendantComputed()
-      nonDescendantComputed()
-      observerRunCount++
-    })
-
-    expect(observerRunCount).toBe(1)
-    expect(descendantComputedRunCount).toBe(1)
-    expect(nonDescendantComputedRunCount).toBe(1)
-
-    store(2)
-    expect(observerRunCount).toBe(2)
-    expect(descendantComputedRunCount).toBe(2)
-    expect(nonDescendantComputedRunCount).toBe(2)
-  })
-})
-
-describe('batch', () => {
-  test('内多次更新只触发一次 observer', () => {
-    const store = createStore(1)
-    let runCount = 0
-    createObserver(() => {
-      store()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-
-    batch(() => {
-      store(2)
-      store(3)
-      store(4)
-    })
-    expect(runCount).toBe(2)
-    expect(store()).toBe(4)
-  })
-
-  test('返回函数返回值', () => {
-    const result = batch(() => 'hello')
-    expect(result).toBe('hello')
-  })
-
-  test('嵌套时只在最外层执行 observers', () => {
-    const store = createStore(1)
-    let runCount = 0
-    createObserver(() => {
-      store()
-      runCount++
-    })
-    expect(runCount).toBe(1)
-
-    batch(() => {
-      store(2)
-      batch(() => {
-        store(3)
-      })
       expect(runCount).toBe(1)
-      store(4)
     })
-    expect(runCount).toBe(2)
-  })
 
-  test('内 BatchedObservers 被正确设置', () => {
-    expect(BatchedObservers).toBe(null)
-    batch(() => {
-      expect(BatchedObservers).not.toBe(null)
-    })
-    expect(BatchedObservers).toBe(null)
-  })
+    test('在 batch 内先更新再 syncObserver 时，observer 应读取到最新值', () => {
+      const source = createStore(1)
+      let value = 0
+      const observer = createObserver(() => {
+        value = source()
+      }, true)
 
-  test('内多个 store 更新', () => {
-    const store1 = createStore(1)
-    const store2 = createStore(2)
-    let runCount = 0
-    createObserver(() => {
-      store1()
-      store2()
-      runCount++
-    })
-    expect(runCount).toBe(1)
+      syncObserver(observer)
+      expect(value).toBe(1)
 
-    batch(() => {
-      store1(10)
-      store2(20)
-    })
-    expect(runCount).toBe(2)
-  })
-
-  test('抛出异常时正确恢复 BatchedObservers', () => {
-    expect(BatchedObservers).toBe(null)
-    expect(() => {
       batch(() => {
-        expect(BatchedObservers).not.toBe(null)
-        throw new Error('test error')
+        source(2)
+        syncObserver(observer)
       })
-    }).toThrow('test error')
-    expect(BatchedObservers).toBe(null)
-  })
-})
 
-describe('untrack', () => {
-  test('内读取 store 不建立依赖', () => {
-    const store = createStore(1)
-    let runCount = 0
-    createObserver(() => {
-      untrack(() => store())
-      runCount++
+      expect(value).toBe(2)
     })
-    expect(runCount).toBe(1)
-    store(2)
-    expect(runCount).toBe(1)
   })
 
-  test('返回函数返回值', () => {
-    const store = createStore('hello')
-    const result = untrack(() => store())
-    expect(result).toBe('hello')
-  })
+  describe('异常路径', () => {
+    test('在 observer 回调抛出异常时，syncObserver 应向外抛错', () => {
+      const observer = createObserver(() => {
+        throw new Error('sync error')
+      }, true)
 
-  test('后恢复 TrackingObserver', () => {
-    let innerObserver: unknown = null
-    let outerObserver: unknown = null
-    const store = createStore(1)
-
-    const observer = createObserver(() => {
-      outerObserver = TrackingObserver
-      untrack(() => {
-        innerObserver = TrackingObserver
-      })
-      store()
-    })
-
-    expect(outerObserver).toBe(observer)
-    expect(innerObserver).toBe(null)
-  })
-
-  test('部分依赖', () => {
-    const store1 = createStore(1)
-    const store2 = createStore(2)
-    let runCount = 0
-    createObserver(() => {
-      store1()
-      untrack(() => store2())
-      runCount++
-    })
-    expect(runCount).toBe(1)
-    store1(10)
-    expect(runCount).toBe(2)
-    store2(20)
-    expect(runCount).toBe(2)
-  })
-
-  test('抛出异常时正确恢复 TrackingObserver', () => {
-    createObserver(() => {
       expect(() => {
-        untrack(() => {
-          expect(TrackingObserver).toBe(null)
-          throw new Error('test error')
-        })
-      }).toThrow('test error')
+        syncObserver(observer)
+      }).toThrow('sync error')
     })
-    expect(TrackingObserver).toBe(null)
+  })
+
+  describe('回归用例', () => {
+    test('在 computed 输出未变化时，依赖该 computed 的 observer 应保持不重跑', () => {
+      const source = createStore(15)
+      const clamped = createComputed(() => Math.min(source(), 10))
+      let runCount = 0
+      const observer = createObserver(() => {
+        clamped()
+        runCount++
+      }, true)
+
+      syncObserver(observer)
+      expect(runCount).toBe(1)
+
+      source(20)
+
+      expect(runCount).toBe(1)
+    })
+
+    test('在父子 observer 共同依赖同一数据时，同步链路应保持稳定更新', () => {
+      const source = createStore(1)
+      let parentRuns = 0
+      let childRuns = 0
+
+      const child = createObserver(() => {
+        source()
+        childRuns++
+      }, true)
+
+      const parent = createObserver(() => {
+        syncObserver(child)
+        source()
+        parentRuns++
+      }, true)
+
+      syncObserver(parent)
+
+      expect(parentRuns).toBe(1)
+      expect(childRuns).toBe(1)
+
+      source(2)
+
+      expect(parentRuns).toBe(2)
+      expect(childRuns).toBe(2)
+    })
   })
 })
 
 describe('flushObservers', () => {
-  test('空数组不执行任何操作', () => {
-    expect(() => {
-      flushObservers([])
-    }).not.toThrow()
+  describe('核心路径', () => {
+    test('在传入单个 lazy observer 时，flushObservers 应执行该 observer', () => {
+      const source = createStore(1)
+      let value = 0
+      const observer = createObserver(() => {
+        value = source()
+      }, true)
+
+      flushObservers([observer])
+
+      expect(value).toBe(1)
+    })
+
+    test('在传入多个 lazy observer 时，flushObservers 应执行全部 observer', () => {
+      const source1 = createStore(1)
+      const source2 = createStore(2)
+      let value1 = 0
+      let value2 = 0
+
+      const observer1 = createObserver(() => {
+        value1 = source1()
+      }, true)
+
+      const observer2 = createObserver(() => {
+        value2 = source2()
+      }, true)
+
+      flushObservers([observer1, observer2])
+
+      expect(value1).toBe(1)
+      expect(value2).toBe(2)
+    })
   })
 
-  test('同步执行传入的 observers', () => {
-    const store = createStore(1)
-    let value = 0
-    const observer = createObserver(() => {
-      value = store()
-    }, true)
-    flushObservers([observer])
-    expect(value).toBe(1)
-    store(10)
-    expect(value).toBe(10)
+  describe('边界条件', () => {
+    test('在传入空数组时，flushObservers 应不抛错', () => {
+      expect(() => {
+        flushObservers([])
+      }).not.toThrow()
+    })
   })
 
-  test('批量同步多个 observers', () => {
-    const store1 = createStore(1)
-    const store2 = createStore(2)
-    let value1 = 0
-    let value2 = 0
-    const observer1 = createObserver(() => {
-      value1 = store1()
-    }, true)
-    const observer2 = createObserver(() => {
-      value2 = store2()
-    }, true)
+  describe('异常路径', () => {
+    test('在 observer 回调抛出异常时，flushObservers 应向外抛错', () => {
+      const observer = createObserver(() => {
+        throw new Error('flush error')
+      }, true)
 
-    flushObservers([observer1, observer2])
-    expect(value1).toBe(1)
-    expect(value2).toBe(2)
+      expect(() => {
+        flushObservers([observer])
+      }).toThrow('flush error')
+    })
+  })
+
+  describe('回归用例', () => {
+    test('在传入重复 observer 时，flushObservers 应只产生一次可观察执行', () => {
+      const source = createStore(1)
+      let runCount = 0
+      const observer = createObserver(() => {
+        source()
+        runCount++
+      }, true)
+
+      flushObservers([observer, observer])
+
+      expect(runCount).toBe(1)
+    })
   })
 })
 
-describe('类型守卫', () => {
-  // 创建测试用的响应式对象
-  const createTestObjects = () => {
-    const store = createStore({ a: 1 })
-    const computed = createComputed(() => store.a() * 2)
-    const observer = createObserver(() => store.a(), true)
-    return { childStore: store.a, computed, observer, store }
-  }
+describe('batch', () => {
+  describe('核心路径', () => {
+    test('在 batch 内多次更新同一 store 时，observer 应仅重跑一次', () => {
+      const source = createStore(1)
+      let runCount = 0
 
-  // 通用的非响应式值，所有类型守卫对这些值都应返回 false
-  const nonReactiveValues: [string, unknown][] = [
-    ['null', null],
-    ['undefined', undefined],
-    ['普通对象', { foo: 'bar' }],
-    ['普通函数', () => 'test'],
-    ['原始值', 42],
-  ]
+      createObserver(() => {
+        source()
+        runCount++
+      })
 
-  describe('isObserver', () => {
-    test('Observer 和 Computed 返回 true', () => {
-      const { computed, observer } = createTestObjects()
-      expect(isObserver(observer)).toBe(true)
-      expect(isObserver(computed)).toBe(true)
+      expect(runCount).toBe(1)
+
+      batch(() => {
+        source(2)
+        source(3)
+        source(4)
+      })
+
+      expect(runCount).toBe(2)
+      expect(source()).toBe(4)
     })
 
-    test('Store 不是 Observer', () => {
-      const { store } = createTestObjects()
-      expect(isObserver(store)).toBe(false)
+    test('在 batch 回调返回结果时，batch 应透传该返回值', () => {
+      const result = batch(() => 'hello')
+
+      expect(result).toBe('hello')
     })
 
-    test.each(nonReactiveValues)('%s 不是 Observer', (_, value) => {
-      expect(isObserver(value)).toBe(false)
-    })
+    test('在 batch 内更新多个 store 时，依赖 observer 应合并为一次重跑', () => {
+      const source1 = createStore(1)
+      const source2 = createStore(2)
+      let runCount = 0
 
-    test('使用 OBSERVER 符号标识', () => {
-      const { observer } = createTestObjects()
-      expect(OBSERVER in observer).toBe(true)
+      createObserver(() => {
+        source1()
+        source2()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      batch(() => {
+        source1(10)
+        source2(20)
+      })
+
+      expect(runCount).toBe(2)
     })
   })
 
-  describe('isSignal', () => {
-    test('Store 和 Computed 返回 true', () => {
-      const { computed, store } = createTestObjects()
+  describe('边界条件', () => {
+    test('在嵌套 batch 场景下，observer 应在最外层结束后再执行', () => {
+      const source = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        source()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      batch(() => {
+        source(2)
+
+        batch(() => {
+          source(3)
+        })
+
+        expect(runCount).toBe(1)
+
+        source(4)
+      })
+
+      expect(runCount).toBe(2)
+    })
+  })
+
+  describe('异常路径', () => {
+    test('在 batch 回调抛出异常时，batch 应向外抛错', () => {
+      expect(() => {
+        batch(() => {
+          throw new Error('batch error')
+        })
+      }).toThrow('batch error')
+    })
+  })
+
+  describe('回归用例', () => {
+    test('在 batch 抛错后，后续调度应恢复并继续正常触发', () => {
+      const source = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        source()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      expect(() => {
+        batch(() => {
+          source(2)
+          throw new Error('batch fail')
+        })
+      }).toThrow('batch fail')
+
+      expect(runCount).toBe(2)
+
+      source(3)
+
+      expect(runCount).toBe(3)
+    })
+  })
+})
+
+describe('untrack', () => {
+  describe('核心路径', () => {
+    test('在 untrack 中读取 store 时，该读取应不建立依赖', () => {
+      const source = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        untrack(() => source())
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      source(2)
+
+      expect(runCount).toBe(1)
+    })
+
+    test('在部分使用 untrack 时，未包裹依赖变化应继续触发 observer', () => {
+      const tracked = createStore(1)
+      const untrackedSource = createStore(2)
+      let runCount = 0
+
+      createObserver(() => {
+        tracked()
+        untrack(() => untrackedSource())
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      tracked(10)
+      expect(runCount).toBe(2)
+
+      untrackedSource(20)
+      expect(runCount).toBe(2)
+    })
+
+    test('在 untrack 回调返回结果时，untrack 应透传该结果', () => {
+      const source = createStore('hello')
+
+      const result = untrack(() => source())
+
+      expect(result).toBe('hello')
+    })
+  })
+
+  describe('边界条件', () => {
+    test('在嵌套 untrack 场景下，内部读取应保持不建立依赖', () => {
+      const source = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        untrack(() => {
+          untrack(() => {
+            source()
+          })
+        })
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      source(2)
+
+      expect(runCount).toBe(1)
+    })
+  })
+
+  describe('异常路径', () => {
+    test('在 untrack 回调抛出异常时，untrack 应向外抛错', () => {
+      expect(() => {
+        untrack(() => {
+          throw new Error('untrack error')
+        })
+      }).toThrow('untrack error')
+    })
+  })
+
+  describe('回归用例', () => {
+    test('在 untrack 回调抛错后，后续依赖追踪应保持可用', () => {
+      const tracked = createStore(1)
+      const untrackedSource = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        tracked()
+
+        expect(() => {
+          untrack(() => {
+            untrackedSource()
+            throw new Error('inner failure')
+          })
+        }).toThrow('inner failure')
+
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      tracked(2)
+      expect(runCount).toBe(2)
+
+      untrackedSource(2)
+      expect(runCount).toBe(2)
+    })
+  })
+})
+
+describe('isSignal', () => {
+  describe('核心路径', () => {
+    test('在传入 store 时，isSignal 应返回 true', () => {
+      const { store } = createReactiveSamples()
+
       expect(isSignal(store)).toBe(true)
+    })
+
+    test('在传入 computed 时，isSignal 应返回 true', () => {
+      const { computed } = createReactiveSamples()
+
       expect(isSignal(computed)).toBe(true)
     })
 
-    test('Observer 不是 Signal', () => {
-      const { observer } = createTestObjects()
+    test('在传入 observer 时，isSignal 应返回 false', () => {
+      const { observer } = createReactiveSamples()
+
       expect(isSignal(observer)).toBe(false)
-    })
-
-    test.each(nonReactiveValues)('%s 不是 Signal', (_, value) => {
-      expect(isSignal(value)).toBe(false)
-    })
-
-    test('使用 SIGNAL 符号标识', () => {
-      const { store } = createTestObjects()
-      expect(SIGNAL in store).toBe(true)
     })
   })
 
-  describe('isComputed', () => {
-    test('Computed 对象返回 true', () => {
-      const { computed } = createTestObjects()
+  describe('边界条件', () => {
+    test.each(nonReactiveValues)(
+      '在传入 %s 时，isSignal 应返回 false',
+      (_, value) => {
+        expect(isSignal(value)).toBe(false)
+      },
+    )
+  })
+})
+
+describe('isComputed', () => {
+  describe('核心路径', () => {
+    test('在传入 computed 时，isComputed 应返回 true', () => {
+      const { computed } = createReactiveSamples()
+
       expect(isComputed(computed)).toBe(true)
     })
 
-    test('Store 和 Observer 不是 Computed', () => {
-      const { observer, store } = createTestObjects()
+    test('在传入 store 时，isComputed 应返回 false', () => {
+      const { store } = createReactiveSamples()
+
       expect(isComputed(store)).toBe(false)
+    })
+
+    test('在传入 observer 时，isComputed 应返回 false', () => {
+      const { observer } = createReactiveSamples()
+
       expect(isComputed(observer)).toBe(false)
-    })
-
-    test.each(nonReactiveValues)('%s 不是 Computed', (_, value) => {
-      expect(isComputed(value)).toBe(false)
-    })
-
-    test('使用 COMPUTED 符号标识', () => {
-      const { computed } = createTestObjects()
-      expect(COMPUTED in computed).toBe(true)
     })
   })
 
-  describe('isStoreNode', () => {
-    test('Store 及其子节点返回 true', () => {
-      const { childStore, store } = createTestObjects()
-      expect(isStoreNode(store)).toBe(true)
-      expect(isStoreNode(childStore)).toBe(true)
+  describe('边界条件', () => {
+    test.each(nonReactiveValues)(
+      '在传入 %s 时，isComputed 应返回 false',
+      (_, value) => {
+        expect(isComputed(value)).toBe(false)
+      },
+    )
+  })
+})
+
+describe('isObserver', () => {
+  describe('核心路径', () => {
+    test('在传入 observer 时，isObserver 应返回 true', () => {
+      const { observer } = createReactiveSamples()
+
+      expect(isObserver(observer)).toBe(true)
     })
 
-    test('Computed 和 Observer 不是 StoreNode', () => {
-      const { computed, observer } = createTestObjects()
+    test('在传入 computed 时，isObserver 应返回 true', () => {
+      const { computed } = createReactiveSamples()
+
+      expect(isObserver(computed)).toBe(true)
+    })
+
+    test('在传入 store 时，isObserver 应返回 false', () => {
+      const { store } = createReactiveSamples()
+
+      expect(isObserver(store)).toBe(false)
+    })
+  })
+
+  describe('边界条件', () => {
+    test.each(nonReactiveValues)(
+      '在传入 %s 时，isObserver 应返回 false',
+      (_, value) => {
+        expect(isObserver(value)).toBe(false)
+      },
+    )
+  })
+})
+
+describe('isStoreNode', () => {
+  describe('核心路径', () => {
+    test('在传入 store 根节点时，isStoreNode 应返回 true', () => {
+      const { store } = createReactiveSamples()
+
+      expect(isStoreNode(store)).toBe(true)
+    })
+
+    test('在传入 store 子节点时，isStoreNode 应返回 true', () => {
+      const { child } = createReactiveSamples()
+
+      expect(isStoreNode(child)).toBe(true)
+    })
+
+    test('在传入 computed 时，isStoreNode 应返回 false', () => {
+      const { computed } = createReactiveSamples()
+
       expect(isStoreNode(computed)).toBe(false)
+    })
+
+    test('在传入 observer 时，isStoreNode 应返回 false', () => {
+      const { observer } = createReactiveSamples()
+
       expect(isStoreNode(observer)).toBe(false)
     })
+  })
 
-    test.each(nonReactiveValues)('%s 不是 StoreNode', (_, value) => {
-      expect(isStoreNode(value)).toBe(false)
-    })
-
-    test('使用 STORE_NODE 符号标识', () => {
-      const { store } = createTestObjects()
-      expect(STORE_NODE in store).toBe(true)
-    })
+  describe('边界条件', () => {
+    test.each(nonReactiveValues)(
+      '在传入 %s 时，isStoreNode 应返回 false',
+      (_, value) => {
+        expect(isStoreNode(value)).toBe(false)
+      },
+    )
   })
 })
