@@ -1,152 +1,80 @@
 # `reactive.ts` 单元测试规格（TDD）
 
-本文档定义响应式模块的“行为契约 -> 测试用例”映射，配合 `docs/test/policy/guidelines.md` 使用。
+本文档定义响应式模块的测试组织方式与最小覆盖要求，配合 `docs/test/policy/guidelines.md` 使用。
 
-## 1. 测试组织建议
+## 1. 文档目标与范围
+
+- 目标：把“行为契约”转为可执行测试用例，支持稳定 TDD。
+- 范围：`src/reactive.ts` 的状态、派生、调度、作用域与类型守卫。
+- 非范围：DOM 渲染行为（见 `docs/test/modules/render.md`）。
+
+## 2. 测试文件组织
 
 - 测试文件：`test/reactive.test.ts`
-- 顶层分组：按 API 分组（`createStore`、`createComputed`、`batch` 等）
-- 每个 API 至少覆盖：核心路径、边界条件、异常/失败路径、状态迁移
+- 推荐分组顺序：
+  1. 状态与派生：`createStore`、`createComputed`
+  2. 观察者与生命周期：`createObserver`、`runObserver`、`createScope`、`dispose`
+  3. 调度：`track`、`trigger`、`syncObserver`、`flushObservers`、`batch`、`untrack`
+  4. 类型守卫：`isSignal`、`isComputed`、`isObserver`、`isStoreNode`
 
-## 2. `createStore`
+## 3. 用例优先级分层
 
-### 契约
+### P0（必须）
 
-- `store()` 读取当前值。
-- `store(next)` 和 `store((prev) => next)` 都可写入。
-- 等值写入（`prev === next`）不触发下游观察者。
-- 对象/数组支持路径子节点访问与写入。
-- 读取子路径会建立父路径依赖（结构响应性）。
+- 核心契约正确性：读写、依赖收集、触发与同步。
+- 生命周期正确性：重跑清理、作用域销毁、依赖解绑。
+- 调度正确性：`STALE`/`UNRESOLVED` 状态传播与批处理时机。
 
-### 最小测试集
+### P1（建议）
 
-1. 核心读写：基础值 getter/setter/函数式 setter。
-2. 等值不触发：连续写入同值，观察者执行次数不变。
-3. 对象路径：`store.a()` 读取，`store.a(v)` 更新。
-4. 数组索引路径：`store[1]()` 读取，`store[1](v)` 更新。
-5. 结构响应：读取 `store.a.b()` 后，更新 `store.a(...)` 可触发更新。
-6. 失败路径回归：替换父对象后，旧子节点引用保持旧值快照。
+- 边界与异常：空值、循环依赖、异常恢复、嵌套作用域。
+- 复杂依赖图：链式、菱形、祖先链同步。
 
-### 关键断言
+### P2（回归强化）
 
-- `toBe` 校验值与引用。
-- 观察者执行次数使用 `toHaveBeenCalledTimes` 或计数变量。
+- 历史问题固化：条件依赖切换、值未变化不触发下游、旧子节点引用语义。
 
-## 3. `createObserver` 和 `runObserver`
+## 4. API 覆盖矩阵
 
-### 契约
+| API/能力 | 核心断言 | 最小测试集 |
+| --- | --- | --- |
+| `createStore` | 显式读取追踪、写入触发、路径级响应 | 基础读写、等值不触发、对象/数组路径、父路径替换触发子路径 |
+| `createObserver` + `runObserver` | 默认立即执行、lazy 行为、重跑前清理 | 立即/延迟、依赖切换、TrackingObserver 恢复、异常恢复 |
+| `createComputed` | 惰性、缓存、值变化才触发下游 | 惰性读取、重复读取不重算、链式/菱形、循环依赖异常 |
+| 作用域生命周期（`createScope`/`runWithScope`/`onDispose`/`dispose`） | 所有权正确、销毁递归正确、清理顺序正确 | 挂载与 detached、父销毁对子作用域影响、onDispose 顺序 |
+| 调度（`track`/`trigger`/`syncObserver`/`flushObservers`） | 双向依赖一致、状态传播正确、必要时才重跑 | `STALE/UNRESOLVED` 断言、祖先链同步、空输入安全 |
+| `batch` | 同步阶段合并触发 | 批内多次更新只执行一次、嵌套 batch、异常恢复 |
+| `untrack` | 非追踪读取不建依赖 | 部分依赖、异常恢复、返回值透传 |
+| 类型守卫 | 品牌识别正确 | 响应式对象 true、普通值 false、符号品牌存在性 |
 
-- `createObserver(fn)` 默认立即执行一次。
-- `createObserver(fn, true)` 延迟执行，初始状态 `STALE`。
-- 每次执行前清理旧依赖与旧清理函数。
-- 执行时正确设置并恢复 `TrackingObserver`。
+## 5. 跨 API 场景（集成语义）
 
-### 最小测试集
+- 条件依赖切换：旧依赖必须被清理，不再触发。
+- `UNRESOLVED` 解析：依赖值未变化时观察者不应重跑。
+- 祖先链调度：从上游到下游同步顺序保持一致。
+- 嵌套 observer：父子关系、level 与销毁行为一致。
 
-1. 立即执行与 lazy 行为。
-2. 自动依赖追踪：读取的信号变化后触发重跑。
-3. 依赖切换：条件分支切换后不再追踪旧信号。
-4. 嵌套 observer：父子 `parent/level/children` 关系正确。
-5. `runObserver` 异常恢复：回调抛错后 `TrackingObserver` 仍恢复。
+## 6. 回归清单（长期保留）
 
-## 4. `createComputed`
-
-### 契约
-
-- 惰性求值：未读取前不执行 getter。
-- 缓存：依赖不变时重复读取不重复计算。
-- 依赖变化后延迟重新计算（读取时触发）。
-- 结果值未变化时不触发下游观察者。
-- 检测自循环与间接循环依赖并抛错。
-
-### 最小测试集
-
-1. 基础派生值。
-2. 惰性 + 缓存。
-3. 链式/菱形依赖。
-4. 值未变化不触发下游（如 `Math.min` 场景）。
-5. 循环依赖异常（自引用、间接引用）。
-
-## 5. 作用域与清理：`createScope` / `runWithScope` / `onDispose` / `dispose`
-
-### 契约
-
-- 非 detached 作用域自动挂载父作用域。
-- 父作用域销毁会递归销毁子作用域。
-- detached 作用域独立，不随父销毁。
-- `onDispose` 注册的函数在重跑前与销毁时执行。
-
-### 最小测试集
-
-1. 挂载与 detached 行为。
-2. 父销毁递归清理子作用域 observer。
-3. detached 子作用域在父销毁后仍可工作。
-4. 多个 `onDispose` 按注册顺序执行。
-5. `ActiveScope` 为空时 `onDispose` 无副作用。
-
-## 6. 调度与状态传播：`track` / `trigger` / `syncObserver` / `flushObservers`
-
-### 契约
-
-- `track` 建立双向依赖，并递归追踪 Store 父路径。
-- `trigger`：直接依赖标记 `STALE`；经 `Computed` 的间接依赖标记 `UNRESOLVED`。
-- `syncObserver`：只在必要时重跑，优先解析 `UNRESOLVED` 依赖。
-- `flushObservers`：同步执行传入观察者集合。
-
-### 最小测试集
-
-1. `track` 双向集合建立。
-2. `trigger` 的 `STALE/UNRESOLVED` 标记语义。
-3. `syncObserver`：
-   - `SYNCED` 不重跑
-   - `STALE` 会重跑
-   - `UNRESOLVED` 且依赖值未变时不重跑
-4. 祖先链同步顺序（先祖先再后代）。
-5. `flushObservers([])` 空输入安全。
-
-## 7. `batch`
-
-### 契约
-
-- 批内多次更新合并为一次下游同步。
-- 嵌套 batch 由最外层统一 flush。
-- 异常抛出后恢复 `BatchedObservers`。
-
-### 最小测试集
-
-1. 批内多次写入只触发一次 observer。
-2. 嵌套 batch 时机正确。
-3. 异常恢复（`BatchedObservers` 回到 `null`）。
-4. 返回值透传。
-
-## 8. `untrack`
-
-### 契约
-
-- 回调内读取信号不建立依赖。
-- 回调结束后恢复原 `TrackingObserver`。
-- 即使抛错也必须恢复上下文。
-
-### 最小测试集
-
-1. 非追踪读取不触发重跑。
-2. 部分依赖（一个追踪、一个不追踪）。
-3. 抛错恢复 `TrackingObserver`。
-4. 返回值透传。
-
-## 9. 类型守卫
-
-覆盖：`isSignal`、`isComputed`、`isObserver`、`isStoreNode`。
-
-最小测试集：
-1. 对应响应式对象返回 `true`。
-2. 其它响应式对象与普通值返回 `false`。
-3. 符号品牌存在性校验（回归防退化）。
-
-## 10. 回归优先级清单
-
-建议长期保留以下回归用例：
 - 条件依赖切换后旧依赖不再触发。
-- `UNRESOLVED` 在依赖值不变时不重跑。
-- 循环依赖抛错文案稳定。
+- `Computed` 值不变时下游不触发。
+- 自循环/间接循环依赖错误稳定。
 - 替换父对象后旧子节点引用语义保持一致。
+- `batch` 异常后调度上下文恢复正常。
+
+## 7. 推荐 TDD 执行顺序
+
+1. `createStore` 基础读写与路径语义。
+2. `createObserver` + `runObserver` 依赖收集与清理。
+3. `createComputed` 惰性与缓存。
+4. `track/trigger/syncObserver` 状态传播。
+5. `batch` 与 `untrack` 调度补齐。
+6. 作用域生命周期与类型守卫。
+7. 最后补回归清单并固定。
+
+## 8. 完成标准（DoD）
+
+- P0 用例全部覆盖并稳定通过。
+- 每个 API 至少包含核心路径 + 关键边界。
+- 关键回归项已入库并可重复执行。
+- 测试命名、断言风格、隔离性符合 `docs/test/policy/guidelines.md`。
