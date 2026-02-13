@@ -1,6 +1,6 @@
 # `reactive.ts` 单元测试规格（TDD）
 
-本文档定义响应式模块的“行为契约 -> 测试用例”映射，配合 `docs/test/guidelines.md` 使用。
+本文档定义响应式模块的“行为契约 -> 测试用例”映射，配合 `docs/test/policy/guidelines.md` 使用。
 
 ## 1. 测试组织建议
 

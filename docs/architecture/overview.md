@@ -59,16 +59,16 @@
 ## 7. 测试映射与阅读路径
 
 文档映射：
-- 响应式设计：`docs/design/reactive.md`
-- 渲染设计：`docs/design/render.md`
-- 测试总则：`docs/test/guidelines.md`
-- 响应式测试规格：`docs/test/reactive.md`
-- 渲染测试规格：`docs/test/render.md`
+- 响应式设计：`docs/architecture/modules/reactive.md`
+- 渲染设计：`docs/architecture/modules/render.md`
+- 测试总则：`docs/test/policy/guidelines.md`
+- 响应式测试规格：`docs/test/modules/reactive.md`
+- 渲染测试规格：`docs/test/modules/render.md`
 
 推荐阅读：
-1. `docs/design/architecture.md`
-2. `docs/design/reactive.md` 或 `docs/design/render.md`
-3. 对应的 `docs/test/*.md`
+1. `docs/architecture/overview.md`
+2. `docs/architecture/modules/reactive.md` 或 `docs/architecture/modules/render.md`
+3. 对应的 `docs/test/modules/*.md`
 
 ## 8. 已知限制与演进方向
 

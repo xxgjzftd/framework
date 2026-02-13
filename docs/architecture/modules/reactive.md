@@ -51,7 +51,7 @@
   - `createObserver` 驱动动态 DOM 更新。
   - `createComputed` 支撑 `cond`/`repeat` 派生渲染。
   - `untrack` 避免初始解析误收集依赖。
-- 与测试模块：行为契约由 `docs/test/reactive.md` 固化。
+- 与测试模块：行为契约由 `docs/test/modules/reactive.md` 固化。
 
 ## 6. 不变量与约束
 
@@ -69,13 +69,13 @@
 ## 7. 测试映射与阅读路径
 
 测试映射：
-- 规格：`docs/test/reactive.md`
-- 总则：`docs/test/guidelines.md`
+- 规格：`docs/test/modules/reactive.md`
+- 总则：`docs/test/policy/guidelines.md`
 - 实际用例：`test/reactive.test.ts`
 
 阅读顺序：
 1. 本文档
-2. `docs/test/reactive.md`
+2. `docs/test/modules/reactive.md`
 3. `test/reactive.test.ts`
 
 ## 8. 已知限制与演进方向
