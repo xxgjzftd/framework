@@ -1,176 +1,102 @@
-# 框架设计说明
+# 框架设计总览（客户端渲染）
 
-## 目标
+## 1. 目标与边界
 
-实现一个数据驱动的UI框架。
+本项目是一个前端响应式框架，当前只考虑客户端渲染（CSR）。
 
-## 设计理念
+核心目标：
+- 使用原生 TypeScript/JavaScript API，不引入模板语法或 TSX。
+- 保持 API 最小集合，优先覆盖高频场景，不过度抽象。
+- 让状态变化到 DOM 更新的链路可追踪、可测试、可推导。
 
-- 直观：不提供语法糖，因为语法糖容易遮盖本质，比如 vue 中的 v-model，solidjs 中的 props 传递等
-- 简洁：只提供必要的 API ，不过度设计
+非目标（当前阶段）：
+- 不包含服务端渲染（SSR）和同构 hydration。
+- 不包含编译期语法糖（如模板编译、宏转换）。
+- 不包含异步调度器（更新默认同步执行，`batch` 仅做同步批处理）。
 
-## 架构
+## 2. 设计原则
 
-### 响应式系统
+- 显式依赖：只有执行 `signal()` 才会建立依赖，访问 `signal` 引用本身不追踪。
+- 细粒度更新：优先只更新受影响的数据路径与 DOM 区域。
+- 统一心智模型：基础状态（Store）与派生状态（Computed）都通过“可调用信号”读取。
+- 生命周期可控：副作用、事件监听和列表项资源都要有可回收路径。
 
-#### 目标
+## 3. 架构分层
 
-1.  显式依赖收集
+### L1. 响应式核心（`src/reactive.ts`）
 
-只有在显式读取时才收集依赖。
+职责：
+- 构建信号图（`StoreNode` / `Computed` / `Observer`）。
+- 维护依赖收集、状态传播和同步执行。
+- 提供作用域与清理机制（`Scope`、`onDispose`、`dispose`）。
 
-例如
+关键 API：
+- `createStore`
+- `createComputed`
+- `createObserver`
+- `batch`
+- `untrack`
+- `createScope` / `runWithScope` / `dispose` / `onDispose`
 
-```ts
-const store = createStore({ num: 1, str: 'xx', obj: { foo: 1, bar: 'yy' } })
-createEffect(() => {
-  console.log(store.num()) // 会触发依赖收集
-})
-createEffect(() => {
-  console.log(store.num) // 不会触发依赖收集
-})
-```
+### L2. 渲染核心（`src/render.ts`）
 
-这样设计的目的是为了方便自由的控制依赖收集和触发。
-比如我们有下面的组件
+职责：
+- 将 `Renderable` 解析为内部 `VNode` 描述。
+- 首次渲染时插入 DOM，后续通过 `patch` 做最小化更新。
+- 对信号渲染建立自动更新绑定（`active` + `createObserver`）。
 
-```ts
-function Input(props: { value: StoreNode }) {
-  el = document.createElement('input')
-  createEffect(() => {
-    el.value = props.value()
-  })
-}
-```
+关键 API：
+- `insert`
+- `attr`
+- `prop`
+- `on`
+- `cond`
+- `repeat`
 
-在其它组件如 Form 中使用 Input 组件时
+### L3. 组件组装层（示例：`src/todo.ts`）
 
-```ts
-Input({ value: store.obj.bar })
-```
+职责：
+- 只用原生函数 + DOM API + 框架 API 组合业务组件。
+- 不依赖模板编译，不依赖运行时魔法。
 
-此时，我们的 Form 组件访问了 store.obj.bar，
-但是，却不会收集依赖，Input 组件中，调用了 readStore 方法，因此会收集依赖。
-这样，Input 组件自己收集依赖，而不是像 Vue 那样，由父组件收集依赖，然后 diff vnode 。
+## 4. 端到端更新链路
 
-2. 路径依赖收集
+1. 通过 `createStore` / `createComputed` 建立状态。
+2. `insert` 解析 `Renderable`，插入初始 DOM。
+3. 渲染中涉及信号的部分被登记为 `pending`，由 `active` 建立观察者。
+4. 状态变更时，`trigger` 标记依赖观察者状态（`STALE` / `UNRESOLVED`）。
+5. `syncObserver` 按祖先链与依赖图同步，必要时执行回调。
+6. 渲染观察者在回调中执行 `resolve + patch`，把旧节点列表更新为新节点列表。
 
-例如
+## 5. API 分层建议
 
-```ts
-createEffect(() => {
-  console.log(store.obj.bar())
-})
-store.obj({ bar: 'new value' }) // 会触发 effect 重新执行
-```
+对业务组件开发者，优先使用：
+- 响应式：`createStore`、`createComputed`、`batch`
+- 渲染：`insert`、`attr`、`prop`、`on`、`cond`、`repeat`
 
-3. 细粒度控制
+对框架内核开发者，额外关注：
+- 调度与图同步：`track`、`trigger`、`syncObserver`、`runObserver`
+- 类型与调试符号：`ObserverState`、`isSignal`、`isComputed`、`isObserver`、`isStoreNode`
 
-例如
+## 6. 文档拆分与阅读路径
 
-```ts
-createEffect(() => {
-  console.log(store.num())
-})
-store.str('yy') // 不会触发 effect 重新执行
-```
+为支持“按角色分工开发 + 单模块测试驱动”，文档拆分为：
 
-这样设计能够保证性能。
+- 架构总览：`design.md`（本文件）
+- 响应式设计：`docs/reactivity-design.md`
+- 渲染设计：`docs/render-design.md`
+- 响应式测试规格：`docs/testing/reactive.md`
+- 渲染测试规格：`docs/testing/render.md`
+- 通用测试规范：`docs/unit-test-guidelines.md`
 
-4. API 统一
+推荐阅读顺序：
+- 响应式开发：`design.md` → `docs/reactivity-design.md` → `docs/testing/reactive.md`
+- 渲染开发：`design.md` → `docs/render-design.md` → `docs/testing/render.md`
+- 仅写测试：`docs/unit-test-guidelines.md` + 对应模块测试规格
 
-从基础数据类型和引用数据类型创建响应式数据 的 API 统一
-派生响应式数据和基础响应式数据 的 API 统一
+## 7. 当前实现约束（与实现一致）
 
-例如
-
-```ts
-// 创建基础数据类型的响应式数据
-const count = createStore(0)
-// 创建引用数据类型的响应式数据
-const user = createStore({ name: 'xx', age: 18 })
-
-const double = createComputed(() => count() * 2)
-
-// 读取响应式数据
-count()
-user()
-double()
-```
-
-5. 合理的调度
-
-#### 设计方案
-
-##### 核心概念
-
-### 渲染系统
-
-    1. 组件 API
-    2. 系统组件
-    3. 基础组件
-
-我们重新分析整个渲染系统
-我们一定需要一个 patch 函数
-它的功能是以最小的 dom 操作数，将之前的 dom 节点，替换成 最新的 dom 节点
-什么时候需要 patch 呢？
-插入静态节点不需要，因为这是一次性的操作
-只有插入动态节点时需要
-什么是动态节点？
-signal 对应的节点
-如
-常见的 createStore('foo')
-复杂的 createComputed(() => { if (cond()) { return ['a', store.name] } else { return ['b', store.age] } })
-createComputed(() => { if (cond()) { return [divA, divB, divC] } else { return [divB, divC, divA] } })
-像这样的动态节点，patch 能很好的保证性能
-那么 patch 的参数类型怎么安排呢？
-肯定需要之前节点，和最新节点
-锚点一定需要吗？父节点一定需要吗？
-如果能保证之前节点一定有的话，这两个参数是不需要的，但是为了程序的优雅实现，我们可以加上。
-之前节点，和最新节点 需要是什么类型的呢？
-为了职责清晰，和统一，我们使用 Node[] 类型
-那么这就需要，在调用 patch 时，准备好 之前的和最新的节点数组
-我们继续明确插入动态节点的流程
-当插入这种动态节点时，后续 signal 有变化，我们的渲染系统应该自动同步
-并且为了保证最佳性能，我们应该以最细粒度来同步
-比如当 store.name('new') 时，计算属性没有变化（我们的响应式系统只有在访问属性，也就是 store.name() 时才收集依赖）
-那么，外层就不用同步，只内层同步就可以了
-这要求我们在插入 signal 时，创建 effect ，在 effect 中调用 patch
-之前已经分析过，patch 需要的是 准备好的 之前的和最新的节点数组
-初始化时 之前的节点数组为空，后续，我们可以将插入完成的节点数组记录下来，
-通过闭包，在将来的更新中作为 之前的节点数组 来使用
-那么现在只剩最后一个问题 最新的节点数组 怎么拿到呢？
-这里的难点在于 signal() 的结果中可以仍包含 signal 如上面提到的
-createComputed(() => { if (cond()) { return ['a', store.name] } else { return ['b', store.age] } })
-所以，我们不能直接拿 signal() 去 patch
-我们需要递归的准备好 最新的节点数组
-递归谁呢？
-insert 吗？
-insert 是我们准备暴露给用户使用的接口
-作用是将 Renderable 插入到 parent 中
-当然，需要在插入过程中，对于动态节点，需要建立好 effect
-看起来可以，我们只需要返回插入的节点，调用完成后拿到的就是最近的节点数组了
-但是，有一个问题，insert 会直接插入到父节点中，而我们期望的要求是准备好 最新的节点数组
-由 patch 来插入
-怎么优雅的解决这个问题呢？
-我们需要一个 resolve 函数来将 renderable 解析成 Node[]
-resolve 遇到静态内容，如 string | number | boolean 等，生成对应的 Node
-遇到 signal 应该怎么办呢？创建 effect 吗？
-这样它就不是纯计算函数了，我们可以返回 注释节点 作为占位节点
-也就是说 resolve 应该返回 Node[] 和 待处理的 signal
-接下来我们需要一个 为每个 待处理的 signal 创建节点并建立 effect 的函数 render
-它在 effect 中 resolve(signal()) ,这个 resolve 的结果中就有 最新的节点数组
-这样，我们就可以 patch 了
-当然这个 resolve 结果 中还有 待处理的 signal
-我们递归就可以了
-这样就没问题了吗？
-初始化时，好像可以，没有多余的 dom 操作
-响应式数据改变了呢？
-以 createComputed(() => { if (cond()) { return ['a', store.name] } else { return ['b', store.age] } }) 为例
-在 store.name('new') 时，确实是最小 dom 操作
-在 cond(false) 时，好像就不是了，我们分析下，此时， resolve(signal()) 结果是 [Text, Comment]
-patch 后 Comment 替换了 原来的 store.name 对应的 Text Node
-然后，在递归时，再将 Comment 替换成 Text
-这不是我们想要的结果
-怎么优雅的解决这个问题呢？
-你接着我的思路，帮我继续深入的分析。
+- `repeat(StoreNode<T[]>)` 分支采用“索引缓存”策略，适合尾部增删和项内属性更新。
+- `repeat` 的 StoreNode 分支当前不使用 `keyFn`，`keyFn` 仅在普通信号列表分支生效。
+- `createStore` 的变更判断基于 `===`（等值不触发，引用变化触发）。
+- 所有更新默认同步完成；`batch` 仅合并同步执行时机，不引入异步队列。
