@@ -1,0 +1,4 @@
+﻿interface:
+  display_name: "Unit Test Writer"
+  short_description: "Write and maintain Vitest unit tests for this framework."
+  default_prompt: "Use $write-unit-tests to add or improve unit tests for changed modules in this repository."
