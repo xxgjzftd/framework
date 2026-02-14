@@ -799,9 +799,7 @@ describe('createScope', () => {
       source(2)
       expect(runCount).toBe(2)
     })
-  })
 
-  describe('边界条件', () => {
     test('在 detached 子作用域下，销毁父作用域应不影响 detached 作用域观察者', () => {
       const source = createStore(0)
       let runCount = 0
