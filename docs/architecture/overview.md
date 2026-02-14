@@ -20,8 +20,8 @@
 
 端到端数据流：
 1. `createStore` / `createComputed` 建立状态图。
-2. `insert` 将 `Renderable` 解析并完成初次 DOM 插入。
-3. 解析出的动态区块通过 `active` 建立观察者。
+2. `insert` 将 `Renderable` 解析并完成首次 DOM 插入。
+3. 动态区块通过 `active` 建立 observer。
 4. 状态变更触发 `trigger`，观察者进入 `STALE/UNRESOLVED`。
 5. `syncObserver` 按依赖关系同步执行必要观察者。
 6. 渲染观察者执行 `resolve + patch`，将旧节点列表更新为新节点列表。
@@ -43,6 +43,9 @@
 - 事件绑定：`on`
 - 渲染控制：`cond`、`repeat`
 
+补充说明：
+- `reactive` 文档已明确 `Stable/Advanced/Internal` 分级，并提供逐项 API 审计矩阵。
+
 ## 5. 与其它系统协作点
 
 - 响应式系统为渲染系统提供依赖追踪、调度和生命周期能力。
@@ -52,7 +55,7 @@
 ## 6. 不变量与约束
 
 - 依赖收集是显式的：只有调用 `signal()` 才会建立依赖。
-- 更新默认同步完成，`batch` 仅合并同步阶段执行。
+- 更新默认同步完成，`batch` 仅合并同一同步阶段执行。
 - Store 写入使用 `===` 判等，等值写入不触发更新。
 - `repeat(StoreNode<T[]>)` 当前实现为索引缓存策略，`keyFn` 仅用于普通信号列表分支。
 
@@ -78,6 +81,6 @@
 - 无异步任务优先级调度。
 
 演进方向：
-- 明确 public/internal API 分级。
-- 在保持最小 API 的前提下补齐高频场景抽象。
-- 基于现有测试规格推进严格 TDD。
+- 明确 public/internal API 分级治理。
+- 在保持最小 API 前提下补齐高频场景抽象。
+- 基于“架构缺口驱动测试增量”推进严格 TDD。

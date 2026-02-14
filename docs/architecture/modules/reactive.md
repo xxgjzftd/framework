@@ -4,67 +4,78 @@
 
 响应式模块负责：
 - 构建响应式数据节点（`StoreNode`、`Computed`、`Observer`）。
-- 维护依赖图与调度（`track`、`trigger`、`syncObserver`）。
+- 维护依赖图与同步调度（`track`、`trigger`、`syncObserver`、`flushObservers`）。
 - 管理作用域与清理（`Scope`、`onDispose`、`dispose`）。
 
-边界：不负责 DOM 创建、节点 patch、组件结构渲染。
+边界：
+- 不负责 DOM 创建、节点 patch、组件结构渲染（由 `src/render.ts` 负责）。
+- 不提供异步优先级调度器，当前调度模型为同步批处理。
 
 ## 2. 核心概念
 
-- `Signal<V>`：可调用读值单元，维护 `OBSERVERS`。
-- `StoreNode<V>`：函数 + 代理对象；支持路径读写和子节点访问。
-- `Observer`：带状态机的执行单元（`SYNCED`/`STALE`/`UNRESOLVED`）。
+- `Signal<V>`：可调用读值单元，维护 `OBSERVERS` 订阅集合。
+- `StoreNode<V>`：函数 + 代理对象，支持路径读写和子节点访问。
+- `Observer`：带状态机的执行单元（`SYNCED` / `STALE` / `UNRESOLVED`）。
 - `Computed<V>`：`Observer + Signal`，惰性求值并缓存。
 - `Scope`：生命周期容器，承载子作用域与清理回调。
+- `ObserverState`：调度状态枚举，定义同步阶段中的状态传播与收敛。
 
 ## 3. 工作流程
 
 1. `createStore` 通过 `Proxy` 建立路径节点。
-2. `runObserver` 执行观察者并在执行期设置 `TrackingObserver`。
-3. 读取信号时 `track` 建立双向依赖（`signal -> observer` 与 `observer -> signal`）。
-4. 写入信号时 `trigger` 传播状态：直接依赖 `STALE`，间接依赖 `UNRESOLVED`。
-5. `syncObserver` 在需要时解析依赖链并执行必要观察者。
-6. 观察者重跑前由 `dispose` 清理旧依赖和旧清理函数，避免脏订阅。
+2. 读取信号时 `track` 建立双向依赖（`signal -> observer` 与 `observer -> signal`）。
+3. 写入信号时 `trigger` 传播状态：直接依赖 `STALE`，间接依赖（经 computed）`UNRESOLVED`。
+4. `batch` / `flushObservers` 合并同一同步阶段内的观察者执行。
+5. `syncObserver` 解析祖先链和 computed 依赖，按需执行必要观察者。
+6. `runObserver` 重跑前先 `dispose` 清理旧依赖与清理函数，避免脏订阅。
 
 ## 4. API 设计
 
-核心 API：
-- `createStore(source)`：创建基础/结构化响应式状态。
-- `createComputed(getter, init?)`：创建惰性派生信号。
-- `createObserver(callback, lazy?)`：创建副作用观察者。
-- `batch(callback)`：合并同一同步阶段多次更新。
-- `untrack(callback)`：在回调内禁用依赖收集。
+### 4.1 稳定级别分层
 
-生命周期 API：
-- `createScope(detached?)`
-- `runWithScope(scope, callback)`
-- `onDispose(disposer)`
-- `dispose(scope)`
+| 稳定级别 | 范围 | 约束 |
+| --- | --- | --- |
+| `Stable` | `createStore`、`createComputed`、`createObserver`、`createScope`、`runWithScope`、`onDispose`、`dispose`、`batch`、`untrack`、`isSignal`、`isComputed`、`isObserver`、`isStoreNode` | 对外长期使用接口，默认仅增量兼容。 |
+| `Advanced` | `track`、`trigger`、`syncObserver`、`flushObservers`、`runObserver` | 面向内核协作和高阶场景，允许内部实现演进。 |
+| `Internal` | `ROOT`、`PATH`、`VALUE`、`SELF`、`PARENT`、`CHILDREN`、`OBSERVERS`、`SIGNALS`、`OBSERVER`、`COMPUTED`、`SIGNAL`、`STORE_NODE`、`ActiveScope`、`TrackingObserver`、`BatchedObservers` | 内部实现细节导出，不承诺稳定语义。 |
 
-类型守卫 API：
-- `isSignal`、`isComputed`、`isObserver`、`isStoreNode`
+### 4.2 兼容策略
+
+- 默认策略：仅增量兼容。
+- 不移除现有 API，不改变既有语义。
+- 后续演进以新增能力和内部行为强化为主。
 
 ## 5. 与其它系统协作点
 
 - 与渲染模块：
-  - `isSignal`/`isStoreNode` 用于渲染分支选择。
   - `createObserver` 驱动动态 DOM 更新。
-  - `createComputed` 支撑 `cond`/`repeat` 派生渲染。
+  - `createComputed` 支撑 `cond` / `repeat` 等派生渲染。
+  - `isSignal` / `isStoreNode` 用于渲染分支选择。
   - `untrack` 避免初始解析误收集依赖。
-- 与测试模块：行为契约由 `docs/test/modules/reactive.md` 固化。
+- 与测试模块：
+  - 行为契约由 `docs/test/modules/reactive.md` 固化。
+  - 关键风险由架构缺口测试 ID（`RCT-*`）追踪。
 
 ## 6. 不变量与约束
 
-不变量：
+### 6.1 当前不变量
+
 - 依赖边双向一致。
 - 观察者每次重跑前必须先清理旧依赖。
-- `Computed` 仅在值变化时向下游触发。
-- `UNRESOLVED` 必须先解析依赖再决定是否重跑。
+- `Computed` 仅在输出值变化时向下游触发。
+- `UNRESOLVED` 观察者必须先解析依赖再决定是否重跑。
 
-实现约束：
+### 6.2 当前实现约束
+
 - Store 写入判等使用 `===`。
 - 调度模型为同步执行。
 - 替换父对象后，旧子节点引用保持旧值快照语义。
+
+### 6.3 目标能力（待实现）
+
+- 观察者重入保护：observer 在执行中写回自身依赖时，不应同步递归重入执行。
+- 容错清理：`dispose` 应尽力执行全部 disposer，并汇总抛错信息。
+- 调度防护：flush 过程需有可配置或固定的最大迭代深度保护。
 
 ## 7. 测试映射与阅读路径
 
@@ -73,17 +84,76 @@
 - 总则：`docs/test/policy/guidelines.md`
 - 实际用例：`test/reactive.test.ts`
 
-阅读顺序：
+推荐阅读顺序：
 1. 本文档
 2. `docs/test/modules/reactive.md`
 3. `test/reactive.test.ts`
 
-## 8. 已知限制与演进方向
+## 8. 缺口优先级清单
 
-已知限制：
-- 无异步优先级调度。
-- 复杂图更新策略仍以同步确定性为优先。
+### P0（必须先收敛）
 
-演进方向：
-- 在保证可预测性的前提下引入可选调度层。
-- 细化内部调试可观测性（图状态与执行轨迹）。
+- 重入与无限触发防护（`RCT-SCHED-001`、`RCT-SCHED-002`）。
+- `dispose` 容错清理（`RCT-DISP-001`）。
+- 子作用域手动销毁后的父子解绑语义（`RCT-DISP-002`）。
+- 内部导出边界治理（`RCT-INT-001`）。
+
+### P1（建议在下一阶段补齐）
+
+- 等值语义与比较策略（`RCT-EQ-001`、`RCT-EQ-002`）。
+- 异步上下文边界（`RCT-ASYNC-001`）。
+- flush 执行顺序契约（`RCT-ORD-001`）。
+- `trigger(computed)` 的高级契约（`RCT-ADV-001`）。
+
+### P2（演进项）
+
+- 可选 scheduler 层（优先级/延迟策略）设计与契约化测试。
+
+## 9. API 逐项审计矩阵
+
+| 导出 API | 级别 | 现状能力 | 架构缺口（风险） | 目标行为（待实现） | 优先级 | 测试映射 ID |
+| --- | --- | --- | --- | --- | --- | --- |
+| `createStore` | Stable | 路径读写、父子路径联动、等值写入短路 | `NaN` / `-0` 等值语义未契约化；直接改写 `store()` 返回对象会绕过 `trigger` | 明确等值语义；明确“直接改写根对象”为非目标行为 | P1 | `RCT-EQ-001` |
+| `createComputed` | Stable | 惰性求值、缓存、循环依赖检测 | 缺少可配置比较器；dispose 生命周期语义未文档化 | 明确比较策略和生命周期语义 | P1 | `RCT-EQ-002` |
+| `createObserver` | Stable | 立即/惰性执行，依赖收集与重跑清理 | observer 回调自触发可能同步递归重入 | 同一 observer 不应同步递归重入 | P0 | `RCT-SCHED-001` |
+| `runObserver` | Advanced | 强制执行 observer，重建依赖 | 缺少重入限制和统一错误策略 | 明确重入行为与失败语义 | P0 | `RCT-SCHED-001` |
+| `syncObserver` | Advanced | 祖先链同步，`UNRESOLVED` 依赖解析，后代 computed 递归规避 | 互相触发链路缺少最大深度保护 | 超过阈值时抛明确错误并终止本轮调度 | P0 | `RCT-SCHED-002` |
+| `track` | Advanced | 建立双向依赖，子路径向父路径追踪 | 异步上下文下的追踪边界未定义 | 明确追踪仅在同步上下文有效 | P1 | `RCT-ASYNC-001` |
+| `trigger` | Advanced | `STALE/UNRESOLVED` 状态传播与 observer 调度 | `trigger(computed)` 契约未明确 | 明确允许范围与语义（传播/执行时机） | P1 | `RCT-ADV-001` |
+| `flushObservers` | Advanced | 在 batch 中同步执行 observer，支持执行中继续入队 | 嵌套触发时执行顺序缺少明确契约 | 明确顺序保证规则 | P1 | `RCT-ORD-001` |
+| `batch` | Stable | 合并同一同步阶段更新，避免重复执行 | 无最大迭代深度防护 | 与 flush 共用迭代深度保护 | P0 | `RCT-SCHED-002` |
+| `createScope` | Stable | 作用域所有权与父子层级 | 子作用域手动销毁后的父集合语义未定义 | 手动销毁后不应被父作用域重复处置 | P0 | `RCT-DISP-002` |
+| `runWithScope` | Stable | 在目标 scope 内执行回调并恢复上下文 | `await` 后上下文行为无显式契约 | 明确仅保证同步区间上下文 | P1 | `RCT-ASYNC-001` |
+| `onDispose` | Stable | 注册清理函数 | 依赖 `dispose` 的错误策略，行为边界未文档化 | 与 `dispose` 容错策略保持一致 | P0 | `RCT-DISP-001` |
+| `dispose` | Stable | 递归销毁 scope/observer，解绑依赖并执行 disposer | disposer 抛错时会提前中断，后续清理无法执行 | 尽力清理并聚合错误 | P0 | `RCT-DISP-001` |
+| `untrack` | Stable | 关闭同步读取追踪 | 异步回调延续段行为容易误解 | 明确不跨 `await` 传播 | P1 | `RCT-ASYNC-001` |
+| `isSignal` / `isComputed` / `isObserver` / `isStoreNode` | Stable | 基于品牌符号的类型守卫 | 品牌符号可伪造，不能作为安全边界 | 明确仅用于框架内部约定，不用于安全判定 | P0 | `RCT-INT-001` |
+| `ObserverState` | Stable | 明确定义状态枚举 | 状态迁移规则分散在实现细节中 | 附录给出规范化状态迁移表 | P1 | `RCT-ADV-001` |
+| `ROOT` / `PATH` / `VALUE` / `SELF` / `PARENT` / `CHILDREN` / `OBSERVERS` / `SIGNALS` | Internal | 支撑 store 图和依赖结构 | 外部依赖内部结构将导致升级脆弱性 | 标记为 Internal，不承诺稳定 | P0 | `RCT-INT-001` |
+| `OBSERVER` / `COMPUTED` / `SIGNAL` / `STORE_NODE` | Internal | 品牌标记符号 | 对外暴露增加伪造风险 | 标记为 Internal，并声明非安全边界 | P0 | `RCT-INT-001` |
+| `ActiveScope` / `TrackingObserver` / `BatchedObservers` | Internal | 运行时上下文容器 | 外部读写可能破坏调度不变量 | 标记为 Internal，仅供内核协作 | P0 | `RCT-INT-001` |
+| 类型导出：`Computed`、`ComputedGetter`、`Getter`、`Observer`、`Scope`、`Setter`、`Signal`、`StoreNode` | Stable（类型层） | 提供 TS 类型契约 | 运行时行为与类型语义可能出现偏差 | 保持类型文档与运行时契约同步 | P2 | - |
+
+## 10. 术语与状态机附录
+
+### 10.1 术语
+
+- `SYNCED`：当前 observer 已与依赖图收敛，无需执行。
+- `STALE`：当前 observer 已确定需要执行。
+- `UNRESOLVED`：当前 observer 是否执行依赖于上游 computed 的重算结果。
+
+### 10.2 典型状态迁移
+
+| 事件 | 当前状态 | 下一状态 | 说明 |
+| --- | --- | --- | --- |
+| `createObserver(..., true)` 创建后 | - | `STALE` | 初始待同步。 |
+| 普通 observer 首次执行完成 | `STALE` | `SYNCED` | 通过 `runObserver` 建立依赖后收敛。 |
+| `trigger(signal)` 命中直接依赖 | `SYNCED` | `STALE` | 直接订阅者进入待执行。 |
+| `trigger(signal)` 经 computed 向上游传播 | `SYNCED` | `UNRESOLVED` | 依赖图需先解析 computed 变化。 |
+| `syncObserver` 解析后判定无需重跑 | `UNRESOLVED` | `SYNCED` | 上游值未变化，当前 observer 收敛。 |
+| `syncObserver` 解析后判定需重跑 | `UNRESOLVED` | `STALE -> SYNCED` | 先进入待执行，再 `runObserver` 收敛。 |
+
+### 10.3 当前未契约化但已关注的状态机风险
+
+- 同一 observer 在执行中同步触发自身，可能导致递归重入。
+- 互相触发链路缺少统一迭代阈值，可能导致长链/无限循环。

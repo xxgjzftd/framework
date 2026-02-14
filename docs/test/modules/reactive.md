@@ -23,7 +23,7 @@
 
 - 核心契约正确性：读写、依赖收集、触发与同步。
 - 生命周期正确性：重跑清理、作用域销毁、依赖解绑。
-- 调度正确性：`STALE`/`UNRESOLVED` 状态传播与批处理时机。
+- 调度正确性：`STALE` / `UNRESOLVED` 状态传播与批处理时机。
 
 ### P1（建议）
 
@@ -67,7 +67,7 @@
 1. `createStore` 基础读写与路径语义。
 2. `createObserver` + `runObserver` 依赖收集与清理。
 3. `createComputed` 惰性与缓存。
-4. `track/trigger/syncObserver` 状态传播。
+4. `track` / `trigger` / `syncObserver` 状态传播。
 5. `batch` 与 `untrack` 调度补齐。
 6. 作用域生命周期与类型守卫。
 7. 最后补回归清单并固定。
@@ -78,3 +78,27 @@
 - 每个 API 至少包含核心路径 + 关键边界。
 - 关键回归项已入库并可重复执行。
 - 测试命名、断言风格、隔离性符合 `docs/test/policy/guidelines.md`。
+
+## 9. 架构缺口驱动测试增量
+
+状态说明：
+- `待新增`：规格已定义，尚未落地到 `test/reactive.test.ts`。
+- `待补强`：已有近似用例，但未达到本规格要求。
+
+| ID | 场景 | 前置条件 | 触发动作 | 断言 | 优先级 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `RCT-SCHED-001` | observer 在执行中写回自身依赖时不应同步递归爆栈 | 创建 observer，回调内读取并写回同一 store（无防抖/guard） | 触发 observer 首次或后续执行 | 不出现同步递归爆栈；系统应延后同一 observer 执行或抛出明确重入错误 | P0 | 待新增 |
+| `RCT-SCHED-002` | 互相触发链路存在最大深度保护 | 构造 A/B observer 互相触发更新 | 任意一次更新触发链路 | 超过阈值时抛出明确错误；错误后系统仍可继续处理后续独立更新 | P0 | 待新增 |
+| `RCT-DISP-001` | disposer 抛错时其余 disposer 仍执行 | 同一 scope 注册多个 disposer，其中一个抛错 | 调用 `dispose(scope)` | 其余 disposer 仍执行；最终抛出聚合错误（而非首错短路） | P0 | 待新增 |
+| `RCT-DISP-002` | 手动销毁子作用域后不应被父作用域重复销毁 | 父 scope 下挂载子 scope，子 scope 有可计数 disposer | 先 `dispose(child)` 再 `dispose(parent)` | 子 disposer 仅执行一次；父销毁不重复触发子清理 | P0 | 待新增 |
+| `RCT-EQ-001` | `NaN` 重复写入的等值语义 | store 初值为 `NaN`，存在依赖 observer | 连续写入 `NaN` | 若采用目标语义（`Object.is`），第二次写入不应触发 observer | P1 | 待新增 |
+| `RCT-EQ-002` | computed 比较策略（对象/`NaN`） | computed 输出对象或 `NaN`，下游 observer 订阅 | 上游多次更新到“语义等值”结果 | 下游是否重跑应与文档定义的比较策略一致（默认/可配置） | P1 | 待新增 |
+| `RCT-ADV-001` | `trigger(computed)` 的契约行为 | 建立 computed 及其下游 observer | 手动调用 `trigger(computed)` | 行为与文档约定一致（传播时机、是否立即执行、错误语义） | P1 | 待新增 |
+| `RCT-ORD-001` | `flushObservers` 嵌套触发下的顺序保证 | 传入顺序固定的 observer 列表，执行中再触发新 observer | 调用 `flushObservers([...])` | 保证可预测执行顺序；同一批次不重复执行同一 observer | P1 | 待新增 |
+| `RCT-ASYNC-001` | `runWithScope` / `untrack` 的同步边界 | 在异步回调中使用 `runWithScope` 或 `untrack` | `await` 前后分别注册/读取 | `await` 后不继承同步上下文；行为符合“仅同步区间生效”约定 | P1 | 待新增 |
+| `RCT-INT-001` | 品牌符号可伪造风险的契约边界 | 构造带品牌符号的伪造对象 | 调用 `isSignal` / `isObserver` 等守卫 | 守卫只做品牌检查，不作为安全边界；文档声明与行为一致 | P0 | 待新增 |
+
+## 10. 非目标行为（需文档化）
+
+- 直接改写 `store()` 返回对象，不保证触发响应更新。
+- 异步上下文自动传播（跨 `await` 保留 `TrackingObserver` / `ActiveScope`）不在当前支持范围。

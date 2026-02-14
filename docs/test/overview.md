@@ -8,7 +8,7 @@
 
 - 通用规范：`docs/test/policy/guidelines.md`
 - 模块规格：
-  - `docs/test/modules/reactive.md`
+  - `docs/test/modules/reactive.md`（含架构缺口驱动测试增量 `RCT-*`）
   - `docs/test/modules/render.md`
 - 实际测试代码：
   - `test/reactive.test.ts`
@@ -18,5 +18,5 @@
 ## 使用方式
 
 1. 先读通用规范，明确命名、断言和隔离性要求。
-2. 再读模块规格，按 API 契约补齐最小测试集。
+2. 再读模块规格，按 API 契约补齐最小测试集与缺口增量项。
 3. 最后在 `test/*.test.ts` 实现并维护回归用例。
