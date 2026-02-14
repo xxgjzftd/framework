@@ -1378,6 +1378,33 @@ describe('syncObserver', () => {
       expect(parentRuns).toBe(2)
       expect(childRuns).toBe(2)
     })
+
+    test('在 observer 既是后代 computed 祖先又依赖该 computed 时，应通过强制重算避免递归', () => {
+      const source = createStore(1)
+      let observerRunCount = 0
+      let computedRunCount = 0
+
+      createObserver(() => {
+        observerRunCount++
+
+        const descendantComputed = createComputed(() => {
+          computedRunCount++
+          return source() * 2
+        })
+
+        descendantComputed()
+      })
+
+      expect(observerRunCount).toBe(1)
+      expect(computedRunCount).toBe(1)
+
+      expect(() => {
+        source(2)
+      }).not.toThrow()
+
+      expect(observerRunCount).toBe(2)
+      expect(computedRunCount).toBe(3)
+    })
   })
 })
 
@@ -1448,6 +1475,32 @@ describe('flushObservers', () => {
       flushObservers([observer, observer])
 
       expect(runCount).toBe(1)
+    })
+
+    test('在 flushObservers 执行 observer 期间触发其它 observer 时，应在同批次继续执行', () => {
+      const source = createStore(1)
+      const target = createStore(0)
+      const order: string[] = []
+      let targetValue = 0
+
+      createObserver(() => {
+        order.push('downstream')
+        targetValue = target()
+      })
+
+      order.length = 0
+
+      const upstream = createObserver(() => {
+        order.push('upstream:start')
+        source()
+        target((prev) => prev + 1)
+        order.push('upstream:end')
+      }, true)
+
+      flushObservers([upstream])
+
+      expect(targetValue).toBe(1)
+      expect(order).toEqual(['upstream:start', 'upstream:end', 'downstream'])
     })
   })
 })
