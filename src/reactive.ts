@@ -261,6 +261,11 @@ export function batch<T>(callback: () => T): T {
     while (BatchedObservers.size > 0) {
       if (++iterations > MAX_FLUSH_ITERATIONS) {
         errors.push(new Error(MAX_FLUSH_ITERATIONS_ERROR_MESSAGE))
+        const pending = Array.from(BatchedObservers)
+        BatchedObservers.clear()
+        for (const observer of pending) {
+          observer.state = ObserverState.SYNCED
+        }
         break
       }
 

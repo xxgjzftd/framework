@@ -43,7 +43,7 @@
 | `createComputed` | 惰性、缓存、值变化才触发下游 | 惰性读取、重复读取不重算、链式/菱形、循环依赖异常 |
 | 作用域生命周期（`createScope`/`runWithScope`/`onDispose`/`dispose`） | 所有权正确、销毁递归正确、清理顺序正确 | 挂载与 detached、父销毁对子作用域影响、onDispose 顺序 |
 | 调度（`track`/`trigger`/`syncObserver`/`batch`） | 双向依赖一致、状态传播正确、必要时才重跑 | `STALE/UNRESOLVED` 断言、祖先链同步、异常恢复 |
-| `batch` | 同步阶段合并触发 | 批内多次更新只执行一次、嵌套 batch、异常下继续排空、单错原样抛出/多错聚合抛出 |
+| `batch` | 同步阶段合并触发 | 批内多次更新只执行一次、嵌套 batch、异常下继续排空、阈值溢出时剩余队列 observer 状态归一并清队列、单错原样抛出/多错聚合抛出 |
 | `untrack` | 非追踪读取不建依赖 | 部分依赖、异常恢复、返回值透传 |
 | 类型守卫 | 注册识别正确 | 响应式对象 true、普通值 false、未注册结构对象 false |
 
@@ -60,7 +60,7 @@
 - `Computed` 值不变时下游不触发。
 - 自循环/间接循环依赖错误稳定。
 - 替换父对象后旧子节点引用语义保持一致。
-- `batch` 异常后仍应完成当轮已入队 observer 排空，并保证调度上下文恢复正常。
+- `batch` 异常后仍应完成当轮已入队 observer 排空，并保证调度上下文恢复正常；当命中阈值时应将剩余队列 observer 状态归一为 `SYNCED` 后清队列。
 
 ## 7. 推荐 TDD 执行顺序
 
@@ -88,7 +88,7 @@
 | ID | 场景 | 前置条件 | 触发动作 | 断言 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RCT-SCHED-001` | observer 在执行中写回自身依赖时不应同步递归爆栈 | 创建 observer，回调内读取并写回同一 store（无防抖/guard） | 触发 observer 首次或后续执行 | 不出现同步递归爆栈；系统应延后同一 observer 执行或抛出明确重入错误 | P0 | 已落地 |
-| `RCT-SCHED-002` | 互相触发链路存在最大深度保护 | 构造 A/B observer 互相触发更新 | 任意一次更新触发链路 | 超过阈值时抛出明确错误；错误后系统仍可继续处理后续独立更新 | P0 | 已落地 |
+| `RCT-SCHED-002` | 互相触发链路存在最大深度保护 | 构造 A/B observer 互相触发更新 | 任意一次更新触发链路 | 超过阈值时抛出明确错误；剩余队列 observer 状态归一为 `SYNCED` 并清队列；关闭循环后同一链路可继续触发 | P0 | 已落地 |
 | `RCT-DISP-001` | disposer 抛错时其余 disposer 仍执行 | 同一 scope 注册多个 disposer，其中一个抛错 | 调用 `dispose(scope)` | 其余 disposer 仍执行；最终抛出聚合错误（而非首错短路） | P0 | 已落地 |
 | `RCT-DISP-002` | 手动销毁子作用域后不应被父作用域重复销毁 | 父 scope 下挂载子 scope，子 scope 有可计数 disposer | 先 `dispose(child)` 再 `dispose(parent)` | 子 disposer 仅执行一次；父销毁不重复触发子清理 | P0 | 已落地 |
 | `RCT-EQ-001` | `NaN` 重复写入的等值语义 | store 初值为 `NaN`，存在依赖 observer | 连续写入 `NaN` | 若采用目标语义（`Object.is`），第二次写入不应触发 observer | P1 | 待新增 |

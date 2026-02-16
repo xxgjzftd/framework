@@ -3,6 +3,7 @@
 import type { Computed, Scope } from '../src/reactive'
 
 import {
+  ObserverState,
   batch,
   createComputed,
   createObserver,
@@ -1660,7 +1661,7 @@ describe('batch', () => {
       let aRuns = 0
       let bRuns = 0
 
-      createObserver(() => {
+      const aObserver = createObserver(() => {
         a()
         aRuns++
         if (enabled) {
@@ -1668,7 +1669,7 @@ describe('batch', () => {
         }
       })
 
-      createObserver(() => {
+      const bObserver = createObserver(() => {
         b()
         bRuns++
         if (enabled) {
@@ -1683,24 +1684,21 @@ describe('batch', () => {
       }).toThrow('Maximum observer flush iterations exceeded (10000)')
       expect(aRuns).toBeGreaterThan(0)
       expect(bRuns).toBeGreaterThan(0)
+      expect(aObserver.state).toBe(ObserverState.SYNCED)
+      expect(bObserver.state).toBe(ObserverState.SYNCED)
 
       enabled = false
-
-      const healthy = createStore(0)
-      let healthyRuns = 0
-
-      createObserver(() => {
-        healthy()
-        healthyRuns++
-      })
-
-      expect(healthyRuns).toBe(1)
+      const prevARuns = aRuns
+      const prevBRuns = bRuns
 
       expect(() => {
-        healthy(1)
+        trigger(a)
       }).not.toThrow()
 
-      expect(healthyRuns).toBe(2)
+      expect(aRuns).toBe(prevARuns + 1)
+      expect(bRuns).toBe(prevBRuns)
+      expect(aObserver.state).toBe(ObserverState.SYNCED)
+      expect(bObserver.state).toBe(ObserverState.SYNCED)
     })
   })
 })
