@@ -241,29 +241,6 @@ export let TrackingObserver: null | Observer = null
  */
 export let BatchedObservers: null | Set<Observer> = null
 
-function drainBatchedObservers(errors: unknown[]): void {
-  if (!BatchedObservers) return
-
-  let iterations = 0
-  while (BatchedObservers.size > 0) {
-    if (++iterations > MAX_FLUSH_ITERATIONS) {
-      errors.push(new Error(MAX_FLUSH_ITERATIONS_ERROR_MESSAGE))
-      break
-    }
-
-    const observers = Array.from(BatchedObservers)
-    BatchedObservers.clear()
-
-    for (const observer of observers) {
-      try {
-        syncObserver(observer)
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-  }
-}
-
 /**
  * 将多次更新合并为一次，延迟执行观察者直到回调结束。
  */
@@ -280,7 +257,25 @@ export function batch<T>(callback: () => T): T {
   } catch (error) {
     errors.push(error)
   } finally {
-    drainBatchedObservers(errors)
+    let iterations = 0
+    while (BatchedObservers.size > 0) {
+      if (++iterations > MAX_FLUSH_ITERATIONS) {
+        errors.push(new Error(MAX_FLUSH_ITERATIONS_ERROR_MESSAGE))
+        break
+      }
+
+      const observers = Array.from(BatchedObservers)
+      BatchedObservers.clear()
+
+      for (const observer of observers) {
+        try {
+          syncObserver(observer)
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+
     BatchedObservers = null
   }
 
@@ -345,6 +340,7 @@ export function createComputed<V>(
 
   return computed
 }
+
 /**
  * 创建一个观察者 (Observer)。
  *
@@ -392,15 +388,68 @@ export function createScope(detached = false): Scope {
   }
   return scope
 }
-
 /**
  * 销毁作用域，递归清理子作用域并执行清理函数。
  * 如果是观察者，还会断开其与所有信号的连接。
- *
- * @param scope 要销毁的作用域或观察者
  */
-export function dispose(scope: Scope): void {
-  disposeOrThrow(scope, true)
+export function dispose(scope: Scope, detached = false): void {
+  const errors: unknown[] = []
+
+  function traverse(scope: Scope, detached: boolean): void {
+    if (detached) {
+      const parent = scope.parent
+      if (parent?.children) {
+        parent.children.delete(scope)
+        if (parent.children.size === 0) {
+          parent.children = null
+        }
+      }
+      scope.parent = null
+    }
+
+    if (scope.children) {
+      const children = Array.from(scope.children)
+      scope.children = null
+
+      for (const child of children) {
+        try {
+          traverse(child, true)
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+
+    // 只有 Observer 才需要清理信号依赖
+    if (isObserver(scope)) {
+      if (scope[SIGNALS]) {
+        for (const signal of scope[SIGNALS]) {
+          signal[OBSERVERS]?.delete(scope)
+        }
+        scope[SIGNALS] = null
+      }
+      scope.state = ObserverState.SYNCED
+    }
+
+    if (scope.disposers) {
+      const disposers = scope.disposers
+      scope.disposers = null
+
+      for (const disposer of disposers) {
+        try {
+          disposer()
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+  }
+
+  traverse(scope, detached)
+
+  if (errors.length > 0) {
+    throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
+  }
 }
 
 export function isComputed(value: unknown): value is Computed<unknown> {
@@ -433,7 +482,7 @@ export function onDispose(disposer: VoidFunction): void {
  */
 export function runObserver(observer: Observer): void {
   batch(() => {
-    disposeOrThrow(observer, false)
+    dispose(observer, false)
 
     const prevTrackingObserver = TrackingObserver
     TrackingObserver = observer
@@ -592,19 +641,13 @@ export function trigger(signal: Signal<unknown>): void {
       state: ObserverState.STALE | ObserverState.UNRESOLVED,
     ) {
       signal[OBSERVERS]?.forEach((observer) => {
-        if (isComputed(observer)) {
-          if (observer.state === ObserverState.SYNCED) {
-            observer.state = state
-            traverse(observer, ObserverState.UNRESOLVED)
-          } else if (observer.state === ObserverState.UNRESOLVED) {
-            observer.state = state
-          }
-          return
-        }
-
         if (observer.state === ObserverState.SYNCED) {
           observer.state = state
-          observers.add(observer)
+          if (isComputed(observer)) {
+            traverse(observer, ObserverState.UNRESOLVED)
+          } else {
+            observers.add(observer)
+          }
         } else if (observer.state === ObserverState.UNRESOLVED) {
           observer.state = state
         }
@@ -631,69 +674,5 @@ export function untrack<T>(callback: () => T): T {
     return callback()
   } finally {
     TrackingObserver = prevTracking
-  }
-}
-
-function disposeOrThrow(scope: Scope, detachSelf: boolean): void {
-  const errors: unknown[] = []
-
-  function detachFromParent(scope: Scope): void {
-    const parent = scope.parent
-    if (parent?.children) {
-      parent.children.delete(scope)
-      if (parent.children.size === 0) {
-        parent.children = null
-      }
-    }
-    scope.parent = null
-  }
-
-  function disposeRec(scope: Scope, detachSelf: boolean): void {
-    if (detachSelf) {
-      detachFromParent(scope)
-    }
-
-    if (scope.children) {
-      const children = Array.from(scope.children)
-      scope.children = null
-
-      for (const child of children) {
-        try {
-          disposeRec(child, true)
-        } catch (error) {
-          errors.push(error)
-        }
-      }
-    }
-
-    // 只有 Observer 才需要清理信号依赖
-    if (isObserver(scope)) {
-      if (scope[SIGNALS]) {
-        for (const signal of scope[SIGNALS]) {
-          signal[OBSERVERS]?.delete(scope)
-        }
-        scope[SIGNALS] = null
-      }
-      scope.state = ObserverState.SYNCED
-    }
-
-    if (scope.disposers) {
-      const disposers = scope.disposers
-      scope.disposers = null
-
-      for (const disposer of disposers) {
-        try {
-          disposer()
-        } catch (error) {
-          errors.push(error)
-        }
-      }
-    }
-  }
-
-  disposeRec(scope, detachSelf)
-
-  if (errors.length > 0) {
-    throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
   }
 }
