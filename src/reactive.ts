@@ -10,20 +10,14 @@ export const OBSERVERS = Symbol('OBSERVERS')
 
 export const SIGNALS = Symbol('SIGNALS')
 
-// Internal symbols kept for compatibility with existing imports.
-export const OBSERVER = Symbol('OBSERVER')
-export const COMPUTED = Symbol('COMPUTED')
-export const SIGNAL = Symbol('SIGNAL')
-export const STORE_NODE = Symbol('STORE_NODE')
-
 const MAX_FLUSH_ITERATIONS = 10000
-const MAX_FLUSH_ITERATIONS_ERROR = `Maximum observer flush iterations exceeded (${MAX_FLUSH_ITERATIONS})`
+const MAX_FLUSH_ITERATIONS_ERROR_MESSAGE = `Maximum observer flush iterations exceeded (${String(MAX_FLUSH_ITERATIONS)})`
 const DISPOSE_ERROR_MESSAGE = 'Errors occurred while disposing scope'
 
-const SignalRegistry = new WeakSet<object>()
-const ObserverRegistry = new WeakSet<object>()
-const ComputedRegistry = new WeakSet<object>()
-const StoreNodeRegistry = new WeakSet<object>()
+const SignalRegistry = new WeakSet()
+const ObserverRegistry = new WeakSet()
+const ComputedRegistry = new WeakSet()
+const StoreNodeRegistry = new WeakSet()
 
 export enum ObserverState {
   /**
@@ -245,48 +239,35 @@ export let TrackingObserver: null | Observer = null
  * 在 `batch` 期间收集的待运行观察者。
  */
 export let BatchedObservers: null | Set<Observer> = null
-// Number of active batch scopes. Only the outermost batch can flush.
-let BatchDepth = 0
-// Reentrancy guard while draining the pending observer queue.
-let IsFlushingObservers = false
-
-function flushPendingObservers(): void {
-  if (!BatchedObservers || IsFlushingObservers || BatchDepth > 0) return
-
-  IsFlushingObservers = true
-  let iterations = 0
-
-  try {
-    while (BatchedObservers.size > 0) {
-      if (++iterations > MAX_FLUSH_ITERATIONS) {
-        throw new Error(MAX_FLUSH_ITERATIONS_ERROR)
-      }
-
-      const current = Array.from(BatchedObservers)
-      BatchedObservers.clear()
-
-      for (const observer of current) {
-        syncObserver(observer)
-      }
-    }
-  } finally {
-    IsFlushingObservers = false
-  }
-}
-
 /**
  * 将多次更新合并为一次，延迟执行观察者直到回调结束。
  */
 export function batch<T>(callback: () => T): T {
-  BatchDepth++
-  BatchedObservers = BatchedObservers ?? new Set()
-  try {
+  if (BatchedObservers) {
     return callback()
-  } finally {
-    BatchDepth--
-    if (BatchDepth === 0) {
-      flushObservers([])
+  }
+
+  BatchedObservers = new Set()
+  try {
+    const result = callback()
+
+    let iterations = 0
+    while (BatchedObservers.size > 0) {
+      if (++iterations > MAX_FLUSH_ITERATIONS) {
+        throw new Error(MAX_FLUSH_ITERATIONS_ERROR_MESSAGE)
+      }
+
+      const observers = Array.from(BatchedObservers)
+      BatchedObservers.clear()
+
+      for (const observer of observers) {
+        syncObserver(observer)
+      }
     }
+
+    return result
+  } finally {
+    BatchedObservers = null
   }
 }
 
@@ -301,6 +282,7 @@ export function createComputed<V>(
   getter: ComputedGetter<NoInfer<V>, V>,
   init: V,
 ): Computed<V>
+
 export function createComputed<V>(
   getter: ComputedGetter<NoInfer<V> | undefined, V>,
   init?: V,
@@ -360,7 +342,6 @@ export function createObserver(callback: VoidFunction, lazy = false): Observer {
   }
   return observer
 }
-
 /**
  * 创建作用域，用于管理子作用域和清理函数生命周期。
  *
@@ -389,64 +370,6 @@ export function createScope(detached = false): Scope {
   return scope
 }
 
-function detachScopeFromParent(scope: Scope): void {
-  const parent = scope.parent
-  if (parent?.children) {
-    parent.children.delete(scope)
-    if (parent.children.size === 0) {
-      parent.children = null
-    }
-  }
-  scope.parent = null
-}
-
-function disposeInternal(
-  scope: Scope,
-  errors: unknown[],
-  detachSelf: boolean,
-): void {
-  if (detachSelf) {
-    detachScopeFromParent(scope)
-  }
-
-  if (scope.children) {
-    const children = Array.from(scope.children)
-    scope.children = null
-
-    for (const child of children) {
-      try {
-        disposeInternal(child, errors, true)
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-  }
-
-  // 只有 Observer 才需要清理信号依赖
-  if (isObserver(scope)) {
-    if (scope[SIGNALS]) {
-      for (const signal of scope[SIGNALS]) {
-        signal[OBSERVERS]?.delete(scope)
-      }
-      scope[SIGNALS] = null
-    }
-    scope.state = ObserverState.SYNCED
-  }
-
-  if (scope.disposers) {
-    const disposers = scope.disposers
-    scope.disposers = null
-
-    for (const disposer of disposers) {
-      try {
-        disposer()
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-  }
-}
-
 /**
  * 销毁作用域，递归清理子作用域并执行清理函数。
  * 如果是观察者，还会断开其与所有信号的连接。
@@ -459,25 +382,6 @@ export function dispose(scope: Scope): void {
 
   if (errors.length > 0) {
     throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
-  }
-}
-
-/**
- * 在 `batch` 上下文中同步（执行）一批观察者。
- */
-export function flushObservers(observers: Observer[]): void {
-  // Single entry: enqueue first, then opportunistically drain.
-  BatchedObservers = BatchedObservers ?? new Set()
-  for (const observer of observers) {
-    BatchedObservers.add(observer)
-  }
-
-  if (BatchDepth === 0 && !IsFlushingObservers) {
-    try {
-      flushPendingObservers()
-    } finally {
-      BatchedObservers = null
-    }
   }
 }
 
@@ -510,7 +414,7 @@ export function onDispose(disposer: VoidFunction): void {
  * 执行观察者的回调，并在此期间收集依赖。
  */
 export function runObserver(observer: Observer): void {
-  const execute = () => {
+  batch(() => {
     const errors: unknown[] = []
     disposeInternal(observer, errors, false)
     if (errors.length > 0) {
@@ -524,13 +428,7 @@ export function runObserver(observer: Observer): void {
     } finally {
       TrackingObserver = prevTrackingObserver
     }
-  }
-
-  if (BatchDepth === 0 && !IsFlushingObservers) {
-    batch(execute)
-  } else {
-    execute()
-  }
+  })
 }
 
 /**
@@ -695,13 +593,11 @@ export function trigger(signal: Signal<unknown>): void {
 
     traverse(signal, ObserverState.STALE)
 
-    if (BatchedObservers) {
+    batch(() => {
       for (const observer of observers) {
-        BatchedObservers.add(observer)
+        BatchedObservers?.add(observer)
       }
-    } else {
-      flushObservers(observers)
-    }
+    })
   }
 }
 
@@ -715,5 +611,63 @@ export function untrack<T>(callback: () => T): T {
     return callback()
   } finally {
     TrackingObserver = prevTracking
+  }
+}
+
+function detachScopeFromParent(scope: Scope): void {
+  const parent = scope.parent
+  if (parent?.children) {
+    parent.children.delete(scope)
+    if (parent.children.size === 0) {
+      parent.children = null
+    }
+  }
+  scope.parent = null
+}
+
+function disposeInternal(
+  scope: Scope,
+  errors: unknown[],
+  detachSelf: boolean,
+): void {
+  if (detachSelf) {
+    detachScopeFromParent(scope)
+  }
+
+  if (scope.children) {
+    const children = Array.from(scope.children)
+    scope.children = null
+
+    for (const child of children) {
+      try {
+        disposeInternal(child, errors, true)
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+  }
+
+  // 只有 Observer 才需要清理信号依赖
+  if (isObserver(scope)) {
+    if (scope[SIGNALS]) {
+      for (const signal of scope[SIGNALS]) {
+        signal[OBSERVERS]?.delete(scope)
+      }
+      scope[SIGNALS] = null
+    }
+    scope.state = ObserverState.SYNCED
+  }
+
+  if (scope.disposers) {
+    const disposers = scope.disposers
+    scope.disposers = null
+
+    for (const disposer of disposers) {
+      try {
+        disposer()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
   }
 }
