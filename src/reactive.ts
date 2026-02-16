@@ -10,11 +10,20 @@ export const OBSERVERS = Symbol('OBSERVERS')
 
 export const SIGNALS = Symbol('SIGNALS')
 
-// Brand symbols for type identification
+// Internal symbols kept for compatibility with existing imports.
 export const OBSERVER = Symbol('OBSERVER')
 export const COMPUTED = Symbol('COMPUTED')
 export const SIGNAL = Symbol('SIGNAL')
 export const STORE_NODE = Symbol('STORE_NODE')
+
+const MAX_FLUSH_ITERATIONS = 10000
+const MAX_FLUSH_ITERATIONS_ERROR = `Maximum observer flush iterations exceeded (${MAX_FLUSH_ITERATIONS})`
+const DISPOSE_ERROR_MESSAGE = 'Errors occurred while disposing scope'
+
+const SignalRegistry = new WeakSet<object>()
+const ObserverRegistry = new WeakSet<object>()
+const ComputedRegistry = new WeakSet<object>()
+const StoreNodeRegistry = new WeakSet<object>()
 
 export enum ObserverState {
   /**
@@ -211,12 +220,14 @@ function createStoreInternal(
     [ROOT]: root,
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     [SELF]: null!,
-    [SIGNAL]: true,
-    [STORE_NODE]: true,
   })
   const proxy = new Proxy(node, handler) as unknown as StoreNode<unknown>
   // 回填 [SELF] 属性，指向代理本身
   ;(node as { [SELF]: StoreNode<unknown> })[SELF] = proxy
+
+  SignalRegistry.add(proxy as unknown as object)
+  StoreNodeRegistry.add(proxy as unknown as object)
+
   return proxy
 }
 
@@ -234,22 +245,48 @@ export let TrackingObserver: null | Observer = null
  * 在 `batch` 期间收集的待运行观察者。
  */
 export let BatchedObservers: null | Set<Observer> = null
+// Number of active batch scopes. Only the outermost batch can flush.
+let BatchDepth = 0
+// Reentrancy guard while draining the pending observer queue.
+let IsFlushingObservers = false
+
+function flushPendingObservers(): void {
+  if (!BatchedObservers || IsFlushingObservers || BatchDepth > 0) return
+
+  IsFlushingObservers = true
+  let iterations = 0
+
+  try {
+    while (BatchedObservers.size > 0) {
+      if (++iterations > MAX_FLUSH_ITERATIONS) {
+        throw new Error(MAX_FLUSH_ITERATIONS_ERROR)
+      }
+
+      const current = Array.from(BatchedObservers)
+      BatchedObservers.clear()
+
+      for (const observer of current) {
+        syncObserver(observer)
+      }
+    }
+  } finally {
+    IsFlushingObservers = false
+  }
+}
 
 /**
  * 将多次更新合并为一次，延迟执行观察者直到回调结束。
  */
 export function batch<T>(callback: () => T): T {
-  if (BatchedObservers) {
-    return callback()
-  }
-
-  BatchedObservers = new Set()
+  BatchDepth++
+  BatchedObservers = BatchedObservers ?? new Set()
   try {
     return callback()
   } finally {
-    const observers = BatchedObservers
-    BatchedObservers = null
-    flushObservers(Array.from(observers))
+    BatchDepth--
+    if (BatchDepth === 0) {
+      flushObservers([])
+    }
   }
 }
 
@@ -287,7 +324,7 @@ export function createComputed<V>(
       track(computed)
       return value
     },
-    { [COMPUTED]: true, [OBSERVERS]: null, [SIGNAL]: true },
+    { [OBSERVERS]: null },
     createObserver(() => {
       const prevValue = value
       value = getter(prevValue)
@@ -296,6 +333,10 @@ export function createComputed<V>(
       }
     }, true),
   ) as Computed<V>
+
+  SignalRegistry.add(computed as unknown as object)
+  ObserverRegistry.add(computed as unknown as object)
+  ComputedRegistry.add(computed as unknown as object)
 
   return computed
 }
@@ -308,10 +349,12 @@ export function createComputed<V>(
 export function createObserver(callback: VoidFunction, lazy = false): Observer {
   const observer = Object.assign(createScope(), {
     callback,
-    [OBSERVER]: true,
     [SIGNALS]: null,
     state: ObserverState.STALE,
   }) as Observer
+
+  ObserverRegistry.add(observer as unknown as object)
+
   if (!lazy) {
     runObserver(observer)
   }
@@ -346,18 +389,37 @@ export function createScope(detached = false): Scope {
   return scope
 }
 
-/**
- * 销毁作用域，递归清理子作用域并执行清理函数。
- * 如果是观察者，还会断开其与所有信号的连接。
- *
- * @param scope 要销毁的作用域或观察者
- */
-export function dispose(scope: Scope): void {
-  if (scope.children) {
-    for (const child of scope.children) {
-      dispose(child)
+function detachScopeFromParent(scope: Scope): void {
+  const parent = scope.parent
+  if (parent?.children) {
+    parent.children.delete(scope)
+    if (parent.children.size === 0) {
+      parent.children = null
     }
+  }
+  scope.parent = null
+}
+
+function disposeInternal(
+  scope: Scope,
+  errors: unknown[],
+  detachSelf: boolean,
+): void {
+  if (detachSelf) {
+    detachScopeFromParent(scope)
+  }
+
+  if (scope.children) {
+    const children = Array.from(scope.children)
     scope.children = null
+
+    for (const child of children) {
+      try {
+        disposeInternal(child, errors, true)
+      } catch (error) {
+        errors.push(error)
+      }
+    }
   }
 
   // 只有 Observer 才需要清理信号依赖
@@ -372,10 +434,31 @@ export function dispose(scope: Scope): void {
   }
 
   if (scope.disposers) {
-    for (const disposer of scope.disposers) {
-      disposer()
-    }
+    const disposers = scope.disposers
     scope.disposers = null
+
+    for (const disposer of disposers) {
+      try {
+        disposer()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+  }
+}
+
+/**
+ * 销毁作用域，递归清理子作用域并执行清理函数。
+ * 如果是观察者，还会断开其与所有信号的连接。
+ *
+ * @param scope 要销毁的作用域或观察者
+ */
+export function dispose(scope: Scope): void {
+  const errors: unknown[] = []
+  disposeInternal(scope, errors, true)
+
+  if (errors.length > 0) {
+    throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
   }
 }
 
@@ -383,29 +466,35 @@ export function dispose(scope: Scope): void {
  * 在 `batch` 上下文中同步（执行）一批观察者。
  */
 export function flushObservers(observers: Observer[]): void {
-  if (observers.length === 0) return
+  // Single entry: enqueue first, then opportunistically drain.
+  BatchedObservers = BatchedObservers ?? new Set()
+  for (const observer of observers) {
+    BatchedObservers.add(observer)
+  }
 
-  batch(() => {
-    for (const observer of observers) {
-      syncObserver(observer)
+  if (BatchDepth === 0 && !IsFlushingObservers) {
+    try {
+      flushPendingObservers()
+    } finally {
+      BatchedObservers = null
     }
-  })
+  }
 }
 
 export function isComputed(value: unknown): value is Computed<unknown> {
-  return value instanceof Object && COMPUTED in value
+  return value instanceof Object && ComputedRegistry.has(value as object)
 }
 
 export function isObserver(value: unknown): value is Observer {
-  return value instanceof Object && OBSERVER in value
+  return value instanceof Object && ObserverRegistry.has(value as object)
 }
 
 export function isSignal(value: unknown): value is Signal<unknown> {
-  return value instanceof Function && SIGNAL in value
+  return value instanceof Function && SignalRegistry.has(value as object)
 }
 
 export function isStoreNode(value: unknown): value is StoreNode<unknown> {
-  return value instanceof Function && STORE_NODE in value
+  return value instanceof Function && StoreNodeRegistry.has(value as object)
 }
 
 /**
@@ -421,13 +510,26 @@ export function onDispose(disposer: VoidFunction): void {
  * 执行观察者的回调，并在此期间收集依赖。
  */
 export function runObserver(observer: Observer): void {
-  dispose(observer)
-  const prevTrackingObserver = TrackingObserver
-  TrackingObserver = observer
-  try {
-    runWithScope(observer, observer.callback)
-  } finally {
-    TrackingObserver = prevTrackingObserver
+  const execute = () => {
+    const errors: unknown[] = []
+    disposeInternal(observer, errors, false)
+    if (errors.length > 0) {
+      throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
+    }
+
+    const prevTrackingObserver = TrackingObserver
+    TrackingObserver = observer
+    try {
+      runWithScope(observer, observer.callback)
+    } finally {
+      TrackingObserver = prevTrackingObserver
+    }
+  }
+
+  if (BatchDepth === 0 && !IsFlushingObservers) {
+    batch(execute)
+  } else {
+    execute()
   }
 }
 

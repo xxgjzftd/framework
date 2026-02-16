@@ -25,7 +25,7 @@
 1. `createStore` 通过 `Proxy` 建立路径节点。
 2. 读取信号时 `track` 建立双向依赖（`signal -> observer` 与 `observer -> signal`）。
 3. 写入信号时 `trigger` 传播状态：直接依赖 `STALE`，间接依赖（经 computed）`UNRESOLVED`。
-4. `batch` / `flushObservers` 合并同一同步阶段内的观察者执行。
+4. `flushObservers` 作为单入口调度：先入队，再在 `BatchDepth === 0 && !IsFlushingObservers` 时排空队列。
 5. `syncObserver` 解析祖先链和 computed 依赖，按需执行必要观察者。
 6. `runObserver` 重跑前先 `dispose` 清理旧依赖与清理函数，避免脏订阅。
 
@@ -69,13 +69,14 @@
 
 - Store 写入判等使用 `===`。
 - 调度模型为同步执行。
+- 调度上下文由 `BatchedObservers`（待执行队列）、`BatchDepth`（batch 嵌套层级）、`IsFlushingObservers`（排空重入保护）共同约束。
 - 替换父对象后，旧子节点引用保持旧值快照语义。
 
-### 6.3 目标能力（待实现）
+### 6.3 本轮已落地能力（P0）
 
-- 观察者重入保护：observer 在执行中写回自身依赖时，不应同步递归重入执行。
-- 容错清理：`dispose` 应尽力执行全部 disposer，并汇总抛错信息。
-- 调度防护：flush 过程需有可配置或固定的最大迭代深度保护。
+- 观察者重入保护：observer 在执行中写回自身依赖时，不发生同步递归重入。
+- 容错清理：`dispose` 会尽力执行全部 disposer，并在末尾抛出聚合错误。
+- 调度防护：flush 过程具备固定最大迭代深度保护（`10000`）。
 
 ## 7. 测试映射与阅读路径
 
@@ -91,14 +92,14 @@
 
 ## 8. 缺口优先级清单
 
-### P0（必须先收敛）
+### P0（本轮已落地）
 
-- 重入与无限触发防护（`RCT-SCHED-001`、`RCT-SCHED-002`）。
-- `dispose` 容错清理（`RCT-DISP-001`）。
-- 子作用域手动销毁后的父子解绑语义（`RCT-DISP-002`）。
-- 内部导出边界治理（`RCT-INT-001`）。
+- 重入与无限触发防护（`RCT-SCHED-001`、`RCT-SCHED-002`）已实现。
+- `dispose` 容错清理（`RCT-DISP-001`）已实现。
+- 子作用域手动销毁后的父子解绑语义（`RCT-DISP-002`）已实现。
+- 内部导出边界治理（`RCT-INT-001`）已实现。
 
-### P1（建议在下一阶段补齐）
+### P1（待下一阶段补齐）
 
 - 等值语义与比较策略（`RCT-EQ-001`、`RCT-EQ-002`）。
 - 异步上下文边界（`RCT-ASYNC-001`）。
@@ -127,7 +128,7 @@
 | `onDispose` | Stable | 注册清理函数 | 依赖 `dispose` 的错误策略，行为边界未文档化 | 与 `dispose` 容错策略保持一致 | P0 | `RCT-DISP-001` |
 | `dispose` | Stable | 递归销毁 scope/observer，解绑依赖并执行 disposer | disposer 抛错时会提前中断，后续清理无法执行 | 尽力清理并聚合错误 | P0 | `RCT-DISP-001` |
 | `untrack` | Stable | 关闭同步读取追踪 | 异步回调延续段行为容易误解 | 明确不跨 `await` 传播 | P1 | `RCT-ASYNC-001` |
-| `isSignal` / `isComputed` / `isObserver` / `isStoreNode` | Stable | 基于品牌符号的类型守卫 | 品牌符号可伪造，不能作为安全边界 | 明确仅用于框架内部约定，不用于安全判定 | P0 | `RCT-INT-001` |
+| `isSignal` / `isComputed` / `isObserver` / `isStoreNode` | Stable | 基于内部注册表（`WeakSet`）的类型守卫 | 对象必须由内核创建并完成注册，外部伪造对象无法命中 | 明确守卫基于内核注册，不把品牌符号作为判定依据 | P0 | `RCT-INT-001` |
 | `ObserverState` | Stable | 明确定义状态枚举 | 状态迁移规则分散在实现细节中 | 附录给出规范化状态迁移表 | P1 | `RCT-ADV-001` |
 | `ROOT` / `PATH` / `VALUE` / `SELF` / `PARENT` / `CHILDREN` / `OBSERVERS` / `SIGNALS` | Internal | 支撑 store 图和依赖结构 | 外部依赖内部结构将导致升级脆弱性 | 标记为 Internal，不承诺稳定 | P0 | `RCT-INT-001` |
 | `OBSERVER` / `COMPUTED` / `SIGNAL` / `STORE_NODE` | Internal | 品牌标记符号 | 对外暴露增加伪造风险 | 标记为 Internal，并声明非安全边界 | P0 | `RCT-INT-001` |

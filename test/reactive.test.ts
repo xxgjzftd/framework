@@ -1,8 +1,12 @@
 ﻿import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import type { Computed } from '../src/reactive'
+import type { Computed, Scope } from '../src/reactive'
 
 import {
+  COMPUTED,
+  OBSERVER,
+  SIGNAL,
+  STORE_NODE,
   batch,
   createComputed,
   createObserver,
@@ -633,6 +637,37 @@ describe('createObserver', () => {
       expect(disposer).toHaveBeenCalledTimes(2)
     })
 
+    test('在 observer 执行中写回自身依赖时，重跑应延后以避免同步重入', () => {
+      const source = createStore(0)
+      let running = false
+      let reentered = false
+      let runCount = 0
+
+      const observer = createObserver(() => {
+        if (running) {
+          reentered = true
+        }
+
+        running = true
+        const value = source()
+        runCount++
+
+        if (value < 1) {
+          source(value + 1)
+        }
+
+        running = false
+      }, true)
+
+      expect(() => {
+        runObserver(observer)
+      }).not.toThrow()
+
+      expect(reentered).toBe(false)
+      expect(runCount).toBe(2)
+      expect(source()).toBe(1)
+    })
+
     test('在嵌套 observer 读取同一依赖时，单次更新应保持一次级联重跑', () => {
       const store = createStore(1)
       let parentRunCount = 0
@@ -744,6 +779,30 @@ describe('runObserver', () => {
 
       b(100)
       expect(runCount).toBe(4)
+    })
+
+    test('在 runObserver 回调内触发其它 observer 时，应在当前回调结束后再执行', () => {
+      const source = createStore(0)
+      const target = createStore(0)
+      const order: string[] = []
+
+      createObserver(() => {
+        order.push('downstream')
+        target()
+      })
+
+      order.length = 0
+
+      const observer = createObserver(() => {
+        order.push('current:start')
+        source()
+        target((prev) => prev + 1)
+        order.push('current:end')
+      }, true)
+
+      runObserver(observer)
+
+      expect(order).toEqual(['current:start', 'current:end', 'downstream'])
     })
   })
 })
@@ -1042,22 +1101,67 @@ describe('dispose', () => {
   })
 
   describe('异常路径', () => {
-    test('在 disposer 抛出异常时，dispose 应向外抛错', () => {
+    test('在 disposer 抛出异常时，dispose 应聚合错误并继续清理', () => {
       const scope = createScope(true)
+      const calls: string[] = []
 
       runWithScope(scope, () => {
         onDispose(() => {
-          throw new Error('dispose error')
+          calls.push('first')
+        })
+        onDispose(() => {
+          calls.push('second')
+          throw new Error('dispose error 1')
+        })
+        onDispose(() => {
+          calls.push('third')
+          throw new Error('dispose error 2')
         })
       })
 
-      expect(() => {
+      let thrown: unknown
+      try {
         dispose(scope)
-      }).toThrow('dispose error')
+      } catch (error) {
+        thrown = error
+      }
+
+      expect(calls).toEqual(['first', 'second', 'third'])
+      expect(thrown).toBeInstanceOf(AggregateError)
+
+      const aggregate = thrown as { errors: unknown[]; message: string }
+      expect(aggregate.message).toBe('Errors occurred while disposing scope')
+      expect(aggregate.errors).toHaveLength(2)
+      expect((aggregate.errors[0] as Error).message).toBe('dispose error 1')
+      expect((aggregate.errors[1] as Error).message).toBe('dispose error 2')
     })
   })
 
   describe('回归用例', () => {
+    test('在手动销毁子作用域后，父作用域不应重复销毁同一子作用域', () => {
+      const parent = createScope(true)
+      let child!: Scope
+      const childDisposer = vi.fn()
+
+      runWithScope(parent, () => {
+        child = createScope()
+        runWithScope(child, () => {
+          onDispose(childDisposer)
+        })
+      })
+
+      expect(parent.children?.has(child)).toBe(true)
+
+      dispose(child)
+
+      expect(childDisposer).toHaveBeenCalledTimes(1)
+      expect(parent.children?.has(child) ?? false).toBe(false)
+
+      dispose(parent)
+
+      expect(childDisposer).toHaveBeenCalledTimes(1)
+    })
+
     test('在父作用域与 detached 子作用域并存时，销毁父作用域应仅影响挂载作用域', () => {
       const source = createStore(0)
       let mountedRuns = 0
@@ -1619,6 +1723,56 @@ describe('batch', () => {
 
       expect(runCount).toBe(3)
     })
+
+    test('在观察者互相触发形成循环时，应在超过最大迭代后抛错且后续可恢复', () => {
+      const a = createStore(0)
+      const b = createStore(0)
+      let enabled = false
+      let aRuns = 0
+      let bRuns = 0
+
+      createObserver(() => {
+        a()
+        aRuns++
+        if (enabled) {
+          trigger(b)
+        }
+      })
+
+      createObserver(() => {
+        b()
+        bRuns++
+        if (enabled) {
+          trigger(a)
+        }
+      })
+
+      enabled = true
+
+      expect(() => {
+        trigger(a)
+      }).toThrow('Maximum observer flush iterations exceeded (10000)')
+      expect(aRuns).toBeGreaterThan(0)
+      expect(bRuns).toBeGreaterThan(0)
+
+      enabled = false
+
+      const healthy = createStore(0)
+      let healthyRuns = 0
+
+      createObserver(() => {
+        healthy()
+        healthyRuns++
+      })
+
+      expect(healthyRuns).toBe(1)
+
+      expect(() => {
+        healthy(1)
+      }).not.toThrow()
+
+      expect(healthyRuns).toBe(2)
+    })
   })
 })
 
@@ -1858,5 +2012,19 @@ describe('isStoreNode', () => {
         expect(isStoreNode(value)).toBe(false)
       },
     )
+  })
+})
+
+describe('类型守卫边界', () => {
+  test('在传入伪造品牌对象时，类型守卫应返回 false', () => {
+    const fakeSignal = Object.assign(() => 1, { [SIGNAL]: true })
+    const fakeComputed = { [COMPUTED]: true }
+    const fakeObserver = { [OBSERVER]: true }
+    const fakeStoreNode = Object.assign(() => 1, { [STORE_NODE]: true })
+
+    expect(isSignal(fakeSignal)).toBe(false)
+    expect(isComputed(fakeComputed)).toBe(false)
+    expect(isObserver(fakeObserver)).toBe(false)
+    expect(isStoreNode(fakeStoreNode)).toBe(false)
   })
 })
