@@ -13,6 +13,7 @@ export const SIGNALS = Symbol('SIGNALS')
 const MAX_FLUSH_ITERATIONS = 10000
 const MAX_FLUSH_ITERATIONS_ERROR_MESSAGE = `Maximum observer flush iterations exceeded (${String(MAX_FLUSH_ITERATIONS)})`
 const DISPOSE_ERROR_MESSAGE = 'Errors occurred while disposing scope'
+const BATCH_FLUSH_ERROR_MESSAGE = 'Errors occurred while flushing batch'
 
 const SignalRegistry = new WeakSet()
 const ObserverRegistry = new WeakSet()
@@ -239,6 +240,30 @@ export let TrackingObserver: null | Observer = null
  * 在 `batch` 期间收集的待运行观察者。
  */
 export let BatchedObservers: null | Set<Observer> = null
+
+function drainBatchedObservers(errors: unknown[]): void {
+  if (!BatchedObservers) return
+
+  let iterations = 0
+  while (BatchedObservers.size > 0) {
+    if (++iterations > MAX_FLUSH_ITERATIONS) {
+      errors.push(new Error(MAX_FLUSH_ITERATIONS_ERROR_MESSAGE))
+      break
+    }
+
+    const observers = Array.from(BatchedObservers)
+    BatchedObservers.clear()
+
+    for (const observer of observers) {
+      try {
+        syncObserver(observer)
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+  }
+}
+
 /**
  * 将多次更新合并为一次，延迟执行观察者直到回调结束。
  */
@@ -248,27 +273,25 @@ export function batch<T>(callback: () => T): T {
   }
 
   BatchedObservers = new Set()
+  const errors: unknown[] = []
+  let result!: T
   try {
-    const result = callback()
-
-    let iterations = 0
-    while (BatchedObservers.size > 0) {
-      if (++iterations > MAX_FLUSH_ITERATIONS) {
-        throw new Error(MAX_FLUSH_ITERATIONS_ERROR_MESSAGE)
-      }
-
-      const observers = Array.from(BatchedObservers)
-      BatchedObservers.clear()
-
-      for (const observer of observers) {
-        syncObserver(observer)
-      }
-    }
-
-    return result
+    result = callback()
+  } catch (error) {
+    errors.push(error)
   } finally {
+    drainBatchedObservers(errors)
     BatchedObservers = null
   }
+
+  if (errors.length === 1) {
+    throw errors[0]
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, BATCH_FLUSH_ERROR_MESSAGE)
+  }
+
+  return result
 }
 
 /**
@@ -579,14 +602,11 @@ export function trigger(signal: Signal<unknown>): void {
           return
         }
 
-        if (
-          observer.state === ObserverState.SYNCED ||
-          observer.state === ObserverState.UNRESOLVED
-        ) {
+        if (observer.state === ObserverState.SYNCED) {
           observer.state = state
-        }
-        if (observer.state !== ObserverState.SYNCED) {
           observers.add(observer)
+        } else if (observer.state === ObserverState.UNRESOLVED) {
+          observer.state = state
         }
       })
     }
@@ -614,67 +634,64 @@ export function untrack<T>(callback: () => T): T {
   }
 }
 
-function detachScopeFromParent(scope: Scope): void {
-  const parent = scope.parent
-  if (parent?.children) {
-    parent.children.delete(scope)
-    if (parent.children.size === 0) {
-      parent.children = null
-    }
-  }
-  scope.parent = null
-}
-
-function disposeInternal(
-  scope: Scope,
-  errors: unknown[],
-  detachSelf: boolean,
-): void {
-  if (detachSelf) {
-    detachScopeFromParent(scope)
-  }
-
-  if (scope.children) {
-    const children = Array.from(scope.children)
-    scope.children = null
-
-    for (const child of children) {
-      try {
-        disposeInternal(child, errors, true)
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-  }
-
-  // 只有 Observer 才需要清理信号依赖
-  if (isObserver(scope)) {
-    if (scope[SIGNALS]) {
-      for (const signal of scope[SIGNALS]) {
-        signal[OBSERVERS]?.delete(scope)
-      }
-      scope[SIGNALS] = null
-    }
-    scope.state = ObserverState.SYNCED
-  }
-
-  if (scope.disposers) {
-    const disposers = scope.disposers
-    scope.disposers = null
-
-    for (const disposer of disposers) {
-      try {
-        disposer()
-      } catch (error) {
-        errors.push(error)
-      }
-    }
-  }
-}
-
 function disposeOrThrow(scope: Scope, detachSelf: boolean): void {
   const errors: unknown[] = []
-  disposeInternal(scope, errors, detachSelf)
+
+  function detachFromParent(scope: Scope): void {
+    const parent = scope.parent
+    if (parent?.children) {
+      parent.children.delete(scope)
+      if (parent.children.size === 0) {
+        parent.children = null
+      }
+    }
+    scope.parent = null
+  }
+
+  function disposeRec(scope: Scope, detachSelf: boolean): void {
+    if (detachSelf) {
+      detachFromParent(scope)
+    }
+
+    if (scope.children) {
+      const children = Array.from(scope.children)
+      scope.children = null
+
+      for (const child of children) {
+        try {
+          disposeRec(child, true)
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+
+    // 只有 Observer 才需要清理信号依赖
+    if (isObserver(scope)) {
+      if (scope[SIGNALS]) {
+        for (const signal of scope[SIGNALS]) {
+          signal[OBSERVERS]?.delete(scope)
+        }
+        scope[SIGNALS] = null
+      }
+      scope.state = ObserverState.SYNCED
+    }
+
+    if (scope.disposers) {
+      const disposers = scope.disposers
+      scope.disposers = null
+
+      for (const disposer of disposers) {
+        try {
+          disposer()
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+  }
+
+  disposeRec(scope, detachSelf)
 
   if (errors.length > 0) {
     throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)

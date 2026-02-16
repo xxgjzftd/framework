@@ -71,7 +71,8 @@
 - Store 写入判等使用 `===`。
 - 调度模型为同步执行。
 - 调度上下文由 `BatchedObservers`（待执行队列）驱动，队列由 `batch` 在外层回调结束后排空。
-- `batch` 回调抛错会中断当轮排空；后续 `trigger` 仍可重新入队并恢复收敛。
+- `batch` 回调抛错时，仍会尽量排空当轮已入队 observer；排空结束后统一抛错（单错误原样抛出，多错误使用 `AggregateError`）。
+- `batch` 非事务语义：不保证对已写入数据做回滚。
 - 替换父对象后，旧子节点引用保持旧值快照语义。
 
 ### 6.3 本轮已落地能力（P0）
@@ -123,7 +124,7 @@
 | `syncObserver` | Advanced | 祖先链同步，`UNRESOLVED` 依赖解析，后代 computed 递归规避 | 互相触发链路缺少最大深度保护 | 超过阈值时抛明确错误并终止本轮调度 | P0 | `RCT-SCHED-002` |
 | `track` | Advanced | 建立双向依赖，子路径向父路径追踪 | 异步上下文下的追踪边界未定义 | 明确追踪仅在同步上下文有效 | P1 | `RCT-ASYNC-001` |
 | `trigger` | Advanced | `STALE/UNRESOLVED` 状态传播与 observer 入队调度 | `trigger(computed)` 契约未明确 | 明确允许范围与语义（传播/执行时机） | P1 | `RCT-ADV-001` |
-| `batch` | Stable | 合并同一同步阶段更新，避免重复执行 | 抛错时当轮中断，恢复语义需明确 | 固定阈值防护 + 抛错后后续触发可恢复 | P0 | `RCT-SCHED-002` |
+| `batch` | Stable | 合并同一同步阶段更新，避免重复执行 | 异常路径下“排空与抛错”规则需明确 | 固定阈值防护 + 异常下尽量排空 + 单错原样抛出/多错聚合抛出 | P0 | `RCT-SCHED-002` |
 | `createScope` | Stable | 作用域所有权与父子层级 | 子作用域手动销毁后的父集合语义未定义 | 手动销毁后不应被父作用域重复处置 | P0 | `RCT-DISP-002` |
 | `runWithScope` | Stable | 在目标 scope 内执行回调并恢复上下文 | `await` 后上下文行为无显式契约 | 明确仅保证同步区间上下文 | P1 | `RCT-ASYNC-001` |
 | `onDispose` | Stable | 注册清理函数 | 依赖 `dispose` 的错误策略，行为边界未文档化 | 与 `dispose` 容错策略保持一致 | P0 | `RCT-DISP-001` |

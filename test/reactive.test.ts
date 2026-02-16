@@ -1594,10 +1594,41 @@ describe('batch', () => {
         })
       }).toThrow('batch error')
     })
+
+    test('在 batch 回调与排空 observer 同时抛错时，应抛出 AggregateError', () => {
+      const source = createStore(0)
+      let shouldThrowObserver = false
+
+      createObserver(() => {
+        source()
+        if (shouldThrowObserver) {
+          throw new Error('observer fail')
+        }
+      })
+
+      let thrown: unknown
+      try {
+        batch(() => {
+          shouldThrowObserver = true
+          source(1)
+          throw new Error('batch fail')
+        })
+      } catch (error) {
+        thrown = error
+      }
+
+      expect(thrown).toBeInstanceOf(AggregateError)
+
+      const aggregate = thrown as AggregateError
+      expect(aggregate.message).toBe('Errors occurred while flushing batch')
+      expect(aggregate.errors).toHaveLength(2)
+      expect((aggregate.errors[0] as Error).message).toBe('batch fail')
+      expect((aggregate.errors[1] as Error).message).toBe('observer fail')
+    })
   })
 
   describe('回归用例', () => {
-    test('在 batch 抛错后，当轮 observer 不执行且后续触发应可恢复', () => {
+    test('在 batch 抛错后，当轮已入队 observer 仍应执行并在后续继续可用', () => {
       const source = createStore(1)
       let runCount = 0
 
@@ -1615,11 +1646,11 @@ describe('batch', () => {
         })
       }).toThrow('batch fail')
 
-      expect(runCount).toBe(1)
+      expect(runCount).toBe(2)
 
       source(3)
 
-      expect(runCount).toBe(2)
+      expect(runCount).toBe(3)
     })
 
     test('在观察者互相触发形成循环时，应在超过最大迭代后抛错且后续可恢复', () => {
