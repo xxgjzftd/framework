@@ -3,17 +3,12 @@
 import type { Computed, Scope } from '../src/reactive'
 
 import {
-  COMPUTED,
-  OBSERVER,
-  SIGNAL,
-  STORE_NODE,
   batch,
   createComputed,
   createObserver,
   createScope,
   createStore,
   dispose,
-  flushObservers,
   isComputed,
   isObserver,
   isSignal,
@@ -1512,103 +1507,6 @@ describe('syncObserver', () => {
   })
 })
 
-describe('flushObservers', () => {
-  describe('核心路径', () => {
-    test('在传入单个 lazy observer 时，flushObservers 应执行该 observer', () => {
-      const source = createStore(1)
-      let value = 0
-      const observer = createObserver(() => {
-        value = source()
-      }, true)
-
-      flushObservers([observer])
-
-      expect(value).toBe(1)
-    })
-
-    test('在传入多个 lazy observer 时，flushObservers 应执行全部 observer', () => {
-      const source1 = createStore(1)
-      const source2 = createStore(2)
-      let value1 = 0
-      let value2 = 0
-
-      const observer1 = createObserver(() => {
-        value1 = source1()
-      }, true)
-
-      const observer2 = createObserver(() => {
-        value2 = source2()
-      }, true)
-
-      flushObservers([observer1, observer2])
-
-      expect(value1).toBe(1)
-      expect(value2).toBe(2)
-    })
-  })
-
-  describe('边界条件', () => {
-    test('在传入空数组时，flushObservers 应不抛错', () => {
-      expect(() => {
-        flushObservers([])
-      }).not.toThrow()
-    })
-  })
-
-  describe('异常路径', () => {
-    test('在 observer 回调抛出异常时，flushObservers 应向外抛错', () => {
-      const observer = createObserver(() => {
-        throw new Error('flush error')
-      }, true)
-
-      expect(() => {
-        flushObservers([observer])
-      }).toThrow('flush error')
-    })
-  })
-
-  describe('回归用例', () => {
-    test('在传入重复 observer 时，flushObservers 应只产生一次可观察执行', () => {
-      const source = createStore(1)
-      let runCount = 0
-      const observer = createObserver(() => {
-        source()
-        runCount++
-      }, true)
-
-      flushObservers([observer, observer])
-
-      expect(runCount).toBe(1)
-    })
-
-    test('在 flushObservers 执行 observer 期间触发其它 observer 时，应在同批次继续执行', () => {
-      const source = createStore(1)
-      const target = createStore(0)
-      const order: string[] = []
-      let targetValue = 0
-
-      createObserver(() => {
-        order.push('downstream')
-        targetValue = target()
-      })
-
-      order.length = 0
-
-      const upstream = createObserver(() => {
-        order.push('upstream:start')
-        source()
-        target((prev) => prev + 1)
-        order.push('upstream:end')
-      }, true)
-
-      flushObservers([upstream])
-
-      expect(targetValue).toBe(1)
-      expect(order).toEqual(['upstream:start', 'upstream:end', 'downstream'])
-    })
-  })
-})
-
 describe('batch', () => {
   describe('核心路径', () => {
     test('在 batch 内多次更新同一 store 时，observer 应仅重跑一次', () => {
@@ -1699,7 +1597,7 @@ describe('batch', () => {
   })
 
   describe('回归用例', () => {
-    test('在 batch 抛错后，后续调度应恢复并继续正常触发', () => {
+    test('在 batch 抛错后，当轮 observer 不执行且后续触发应可恢复', () => {
       const source = createStore(1)
       let runCount = 0
 
@@ -1717,11 +1615,11 @@ describe('batch', () => {
         })
       }).toThrow('batch fail')
 
-      expect(runCount).toBe(2)
+      expect(runCount).toBe(1)
 
       source(3)
 
-      expect(runCount).toBe(3)
+      expect(runCount).toBe(2)
     })
 
     test('在观察者互相触发形成循环时，应在超过最大迭代后抛错且后续可恢复', () => {
@@ -2016,15 +1914,35 @@ describe('isStoreNode', () => {
 })
 
 describe('类型守卫边界', () => {
-  test('在传入伪造品牌对象时，类型守卫应返回 false', () => {
-    const fakeSignal = Object.assign(() => 1, { [SIGNAL]: true })
-    const fakeComputed = { [COMPUTED]: true }
-    const fakeObserver = { [OBSERVER]: true }
-    const fakeStoreNode = Object.assign(() => 1, { [STORE_NODE]: true })
+  test('在传入未注册的结构伪造对象时，类型守卫应返回 false', () => {
+    const fakeSignalLike = Object.assign(() => 1, {
+      observers: null,
+    })
+    const fakeComputedLike = Object.assign(() => 1, {
+      callback: vi.fn(),
+      state: 0,
+      children: null,
+      disposers: null,
+      level: 0,
+      parent: null,
+      signals: null,
+    })
+    const fakeObserverLike = {
+      callback: vi.fn(),
+      state: 0,
+      children: null,
+      disposers: null,
+      level: 0,
+      parent: null,
+      signals: null,
+    }
+    const fakeStoreNodeLike = Object.assign(() => ({ value: 1 }), {
+      value: () => 1,
+    })
 
-    expect(isSignal(fakeSignal)).toBe(false)
-    expect(isComputed(fakeComputed)).toBe(false)
-    expect(isObserver(fakeObserver)).toBe(false)
-    expect(isStoreNode(fakeStoreNode)).toBe(false)
+    expect(isSignal(fakeSignalLike)).toBe(false)
+    expect(isComputed(fakeComputedLike)).toBe(false)
+    expect(isObserver(fakeObserverLike)).toBe(false)
+    expect(isStoreNode(fakeStoreNodeLike)).toBe(false)
   })
 })

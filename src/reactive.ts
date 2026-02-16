@@ -377,12 +377,7 @@ export function createScope(detached = false): Scope {
  * @param scope 要销毁的作用域或观察者
  */
 export function dispose(scope: Scope): void {
-  const errors: unknown[] = []
-  disposeInternal(scope, errors, true)
-
-  if (errors.length > 0) {
-    throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
-  }
+  disposeOrThrow(scope, true)
 }
 
 export function isComputed(value: unknown): value is Computed<unknown> {
@@ -415,11 +410,7 @@ export function onDispose(disposer: VoidFunction): void {
  */
 export function runObserver(observer: Observer): void {
   batch(() => {
-    const errors: unknown[] = []
-    disposeInternal(observer, errors, false)
-    if (errors.length > 0) {
-      throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
-    }
+    disposeOrThrow(observer, false)
 
     const prevTrackingObserver = TrackingObserver
     TrackingObserver = observer
@@ -557,7 +548,7 @@ export function track(signal: Signal<unknown>): void {
  */
 export function trigger(signal: Signal<unknown>): void {
   if (signal[OBSERVERS]) {
-    const observers: Observer[] = []
+    const observers = new Set<Observer>()
     /**
      * 系统中唯一一处将 `Observer` 由 `SYNCED` 变为 非 `SYNCED` 的地方
      * 此时，对于
@@ -578,15 +569,24 @@ export function trigger(signal: Signal<unknown>): void {
       state: ObserverState.STALE | ObserverState.UNRESOLVED,
     ) {
       signal[OBSERVERS]?.forEach((observer) => {
-        if (observer.state === ObserverState.SYNCED) {
-          observer.state = state
-          if (isComputed(observer)) {
+        if (isComputed(observer)) {
+          if (observer.state === ObserverState.SYNCED) {
+            observer.state = state
             traverse(observer, ObserverState.UNRESOLVED)
-          } else {
-            observers.push(observer)
+          } else if (observer.state === ObserverState.UNRESOLVED) {
+            observer.state = state
           }
-        } else if (observer.state === ObserverState.UNRESOLVED) {
+          return
+        }
+
+        if (
+          observer.state === ObserverState.SYNCED ||
+          observer.state === ObserverState.UNRESOLVED
+        ) {
           observer.state = state
+        }
+        if (observer.state !== ObserverState.SYNCED) {
+          observers.add(observer)
         }
       })
     }
@@ -669,5 +669,14 @@ function disposeInternal(
         errors.push(error)
       }
     }
+  }
+}
+
+function disposeOrThrow(scope: Scope, detachSelf: boolean): void {
+  const errors: unknown[] = []
+  disposeInternal(scope, errors, detachSelf)
+
+  if (errors.length > 0) {
+    throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
   }
 }

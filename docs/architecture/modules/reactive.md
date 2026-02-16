@@ -4,7 +4,7 @@
 
 响应式模块负责：
 - 构建响应式数据节点（`StoreNode`、`Computed`、`Observer`）。
-- 维护依赖图与同步调度（`track`、`trigger`、`syncObserver`、`flushObservers`）。
+- 维护依赖图与同步调度（`track`、`trigger`、`syncObserver`、`batch`）。
 - 管理作用域与清理（`Scope`、`onDispose`、`dispose`）。
 
 边界：
@@ -25,7 +25,7 @@
 1. `createStore` 通过 `Proxy` 建立路径节点。
 2. 读取信号时 `track` 建立双向依赖（`signal -> observer` 与 `observer -> signal`）。
 3. 写入信号时 `trigger` 传播状态：直接依赖 `STALE`，间接依赖（经 computed）`UNRESOLVED`。
-4. `flushObservers` 作为单入口调度：先入队，再在 `BatchDepth === 0 && !IsFlushingObservers` 时排空队列。
+4. `trigger` 将待执行 observer 加入 `BatchedObservers`，并由 `batch` 在外层回调结束后集中排空。
 5. `syncObserver` 解析祖先链和 computed 依赖，按需执行必要观察者。
 6. `runObserver` 重跑前先 `dispose` 清理旧依赖与清理函数，避免脏订阅。
 
@@ -36,14 +36,15 @@
 | 稳定级别 | 范围 | 约束 |
 | --- | --- | --- |
 | `Stable` | `createStore`、`createComputed`、`createObserver`、`createScope`、`runWithScope`、`onDispose`、`dispose`、`batch`、`untrack`、`isSignal`、`isComputed`、`isObserver`、`isStoreNode` | 对外长期使用接口，默认仅增量兼容。 |
-| `Advanced` | `track`、`trigger`、`syncObserver`、`flushObservers`、`runObserver` | 面向内核协作和高阶场景，允许内部实现演进。 |
-| `Internal` | `ROOT`、`PATH`、`VALUE`、`SELF`、`PARENT`、`CHILDREN`、`OBSERVERS`、`SIGNALS`、`OBSERVER`、`COMPUTED`、`SIGNAL`、`STORE_NODE`、`ActiveScope`、`TrackingObserver`、`BatchedObservers` | 内部实现细节导出，不承诺稳定语义。 |
+| `Advanced` | `track`、`trigger`、`syncObserver`、`runObserver` | 面向内核协作和高阶场景，允许内部实现演进。 |
+| `Internal` | `ROOT`、`PATH`、`VALUE`、`SELF`、`PARENT`、`CHILDREN`、`OBSERVERS`、`SIGNALS`、`ActiveScope`、`TrackingObserver`、`BatchedObservers` | 内部实现细节导出，不承诺稳定语义。 |
 
 ### 4.2 兼容策略
 
 - 默认策略：仅增量兼容。
 - 不移除现有 API，不改变既有语义。
 - 后续演进以新增能力和内部行为强化为主。
+- 例外说明：本轮移除了 `flushObservers` 与品牌 symbol 导出（`OBSERVER`/`COMPUTED`/`SIGNAL`/`STORE_NODE`），属于破坏性变更，调用方需完成迁移。
 
 ## 5. 与其它系统协作点
 
@@ -69,7 +70,8 @@
 
 - Store 写入判等使用 `===`。
 - 调度模型为同步执行。
-- 调度上下文由 `BatchedObservers`（待执行队列）、`BatchDepth`（batch 嵌套层级）、`IsFlushingObservers`（排空重入保护）共同约束。
+- 调度上下文由 `BatchedObservers`（待执行队列）驱动，队列由 `batch` 在外层回调结束后排空。
+- `batch` 回调抛错会中断当轮排空；后续 `trigger` 仍可重新入队并恢复收敛。
 - 替换父对象后，旧子节点引用保持旧值快照语义。
 
 ### 6.3 本轮已落地能力（P0）
@@ -103,7 +105,7 @@
 
 - 等值语义与比较策略（`RCT-EQ-001`、`RCT-EQ-002`）。
 - 异步上下文边界（`RCT-ASYNC-001`）。
-- flush 执行顺序契约（`RCT-ORD-001`）。
+- batch/observer 嵌套触发的执行顺序契约（`RCT-ORD-001`）。
 - `trigger(computed)` 的高级契约（`RCT-ADV-001`）。
 
 ### P2（演进项）
@@ -120,9 +122,8 @@
 | `runObserver` | Advanced | 强制执行 observer，重建依赖 | 缺少重入限制和统一错误策略 | 明确重入行为与失败语义 | P0 | `RCT-SCHED-001` |
 | `syncObserver` | Advanced | 祖先链同步，`UNRESOLVED` 依赖解析，后代 computed 递归规避 | 互相触发链路缺少最大深度保护 | 超过阈值时抛明确错误并终止本轮调度 | P0 | `RCT-SCHED-002` |
 | `track` | Advanced | 建立双向依赖，子路径向父路径追踪 | 异步上下文下的追踪边界未定义 | 明确追踪仅在同步上下文有效 | P1 | `RCT-ASYNC-001` |
-| `trigger` | Advanced | `STALE/UNRESOLVED` 状态传播与 observer 调度 | `trigger(computed)` 契约未明确 | 明确允许范围与语义（传播/执行时机） | P1 | `RCT-ADV-001` |
-| `flushObservers` | Advanced | 在 batch 中同步执行 observer，支持执行中继续入队 | 嵌套触发时执行顺序缺少明确契约 | 明确顺序保证规则 | P1 | `RCT-ORD-001` |
-| `batch` | Stable | 合并同一同步阶段更新，避免重复执行 | 无最大迭代深度防护 | 与 flush 共用迭代深度保护 | P0 | `RCT-SCHED-002` |
+| `trigger` | Advanced | `STALE/UNRESOLVED` 状态传播与 observer 入队调度 | `trigger(computed)` 契约未明确 | 明确允许范围与语义（传播/执行时机） | P1 | `RCT-ADV-001` |
+| `batch` | Stable | 合并同一同步阶段更新，避免重复执行 | 抛错时当轮中断，恢复语义需明确 | 固定阈值防护 + 抛错后后续触发可恢复 | P0 | `RCT-SCHED-002` |
 | `createScope` | Stable | 作用域所有权与父子层级 | 子作用域手动销毁后的父集合语义未定义 | 手动销毁后不应被父作用域重复处置 | P0 | `RCT-DISP-002` |
 | `runWithScope` | Stable | 在目标 scope 内执行回调并恢复上下文 | `await` 后上下文行为无显式契约 | 明确仅保证同步区间上下文 | P1 | `RCT-ASYNC-001` |
 | `onDispose` | Stable | 注册清理函数 | 依赖 `dispose` 的错误策略，行为边界未文档化 | 与 `dispose` 容错策略保持一致 | P0 | `RCT-DISP-001` |
@@ -131,7 +132,6 @@
 | `isSignal` / `isComputed` / `isObserver` / `isStoreNode` | Stable | 基于内部注册表（`WeakSet`）的类型守卫 | 对象必须由内核创建并完成注册，外部伪造对象无法命中 | 明确守卫基于内核注册，不把品牌符号作为判定依据 | P0 | `RCT-INT-001` |
 | `ObserverState` | Stable | 明确定义状态枚举 | 状态迁移规则分散在实现细节中 | 附录给出规范化状态迁移表 | P1 | `RCT-ADV-001` |
 | `ROOT` / `PATH` / `VALUE` / `SELF` / `PARENT` / `CHILDREN` / `OBSERVERS` / `SIGNALS` | Internal | 支撑 store 图和依赖结构 | 外部依赖内部结构将导致升级脆弱性 | 标记为 Internal，不承诺稳定 | P0 | `RCT-INT-001` |
-| `OBSERVER` / `COMPUTED` / `SIGNAL` / `STORE_NODE` | Internal | 品牌标记符号 | 对外暴露增加伪造风险 | 标记为 Internal，并声明非安全边界 | P0 | `RCT-INT-001` |
 | `ActiveScope` / `TrackingObserver` / `BatchedObservers` | Internal | 运行时上下文容器 | 外部读写可能破坏调度不变量 | 标记为 Internal，仅供内核协作 | P0 | `RCT-INT-001` |
 | 类型导出：`Computed`、`ComputedGetter`、`Getter`、`Observer`、`Scope`、`Setter`、`Signal`、`StoreNode` | Stable（类型层） | 提供 TS 类型契约 | 运行时行为与类型语义可能出现偏差 | 保持类型文档与运行时契约同步 | P2 | - |
 

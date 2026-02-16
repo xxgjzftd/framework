@@ -14,7 +14,7 @@
 - 推荐分组顺序：
   1. 状态与派生：`createStore`、`createComputed`
   2. 观察者与生命周期：`createObserver`、`runObserver`、`createScope`、`dispose`
-  3. 调度：`track`、`trigger`、`syncObserver`、`flushObservers`、`batch`、`untrack`
+  3. 调度：`track`、`trigger`、`syncObserver`、`batch`、`untrack`
   4. 类型守卫：`isSignal`、`isComputed`、`isObserver`、`isStoreNode`
 
 ## 3. 用例优先级分层
@@ -42,10 +42,10 @@
 | `createObserver` + `runObserver` | 默认立即执行、lazy 行为、重跑前清理 | 立即/延迟、依赖切换、TrackingObserver 恢复、异常恢复 |
 | `createComputed` | 惰性、缓存、值变化才触发下游 | 惰性读取、重复读取不重算、链式/菱形、循环依赖异常 |
 | 作用域生命周期（`createScope`/`runWithScope`/`onDispose`/`dispose`） | 所有权正确、销毁递归正确、清理顺序正确 | 挂载与 detached、父销毁对子作用域影响、onDispose 顺序 |
-| 调度（`track`/`trigger`/`syncObserver`/`flushObservers`） | 双向依赖一致、状态传播正确、必要时才重跑 | `STALE/UNRESOLVED` 断言、祖先链同步、空输入安全 |
+| 调度（`track`/`trigger`/`syncObserver`/`batch`） | 双向依赖一致、状态传播正确、必要时才重跑 | `STALE/UNRESOLVED` 断言、祖先链同步、异常恢复 |
 | `batch` | 同步阶段合并触发 | 批内多次更新只执行一次、嵌套 batch、异常恢复 |
 | `untrack` | 非追踪读取不建依赖 | 部分依赖、异常恢复、返回值透传 |
-| 类型守卫 | 品牌识别正确 | 响应式对象 true、普通值 false、符号品牌存在性 |
+| 类型守卫 | 注册识别正确 | 响应式对象 true、普通值 false、未注册结构对象 false |
 
 ## 5. 跨 API 场景（集成语义）
 
@@ -94,9 +94,9 @@
 | `RCT-EQ-001` | `NaN` 重复写入的等值语义 | store 初值为 `NaN`，存在依赖 observer | 连续写入 `NaN` | 若采用目标语义（`Object.is`），第二次写入不应触发 observer | P1 | 待新增 |
 | `RCT-EQ-002` | computed 比较策略（对象/`NaN`） | computed 输出对象或 `NaN`，下游 observer 订阅 | 上游多次更新到“语义等值”结果 | 下游是否重跑应与文档定义的比较策略一致（默认/可配置） | P1 | 待新增 |
 | `RCT-ADV-001` | `trigger(computed)` 的契约行为 | 建立 computed 及其下游 observer | 手动调用 `trigger(computed)` | 行为与文档约定一致（传播时机、是否立即执行、错误语义） | P1 | 待新增 |
-| `RCT-ORD-001` | `flushObservers` 嵌套触发下的顺序保证 | 传入顺序固定的 observer 列表，执行中再触发新 observer | 调用 `flushObservers([...])` | 保证可预测执行顺序；同一批次不重复执行同一 observer | P1 | 待新增 |
+| `RCT-ORD-001` | `batch`/observer 执行期间嵌套触发下的顺序保证 | 当前 observer 在回调中触发其他 observer | 通过 `runObserver`/`trigger` 触发调度 | 当前 observer 先完整结束，再执行后续 observer；同批次不重复执行同一 observer | P1 | 待新增 |
 | `RCT-ASYNC-001` | `runWithScope` / `untrack` 的同步边界 | 在异步回调中使用 `runWithScope` 或 `untrack` | `await` 前后分别注册/读取 | `await` 后不继承同步上下文；行为符合“仅同步区间生效”约定 | P1 | 待新增 |
-| `RCT-INT-001` | 品牌符号可伪造风险的契约边界 | 构造带品牌符号的伪造对象 | 调用 `isSignal` / `isObserver` 等守卫 | 伪造品牌无法通过 registry 校验；守卫仅认可内核注册对象 | P0 | 已落地 |
+| `RCT-INT-001` | 非注册对象伪造风险的契约边界 | 构造结构上类似 signal/computed/observer/storeNode 的未注册对象 | 调用 `isSignal` / `isObserver` 等守卫 | 未注册对象无法通过 registry 校验；守卫仅认可内核注册对象 | P0 | 已落地 |
 
 ## 10. 非目标行为（需文档化）
 
