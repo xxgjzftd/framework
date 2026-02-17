@@ -3,7 +3,6 @@
 import type { Computed, Observer, Scope } from '../src/reactive'
 
 import {
-  ObserverState,
   batch,
   createComputed,
   createObserver,
@@ -14,6 +13,7 @@ import {
   isObserver,
   isSignal,
   isStoreNode,
+  ObserverState,
   onDispose,
   runObserver,
   runWithScope,
@@ -2064,9 +2064,7 @@ describe('isSignal', () => {
     )
 
     test('在传入未注册的结构伪造函数时，isSignal 应返回 false', () => {
-      const fakeSignalLike = Object.assign(() => 1, {
-        observers: null,
-      })
+      const fakeSignalLike = Object.assign(() => 1, { observers: null })
 
       expect(isSignal(fakeSignalLike)).toBe(false)
     })
@@ -2105,12 +2103,12 @@ describe('isComputed', () => {
     test('在传入未注册的结构伪造对象时，isComputed 应返回 false', () => {
       const fakeComputedLike = Object.assign(() => 1, {
         callback: vi.fn(),
-        state: 0,
         children: null,
         disposers: null,
         level: 0,
         parent: null,
         signals: null,
+        state: 0,
       })
 
       expect(isComputed(fakeComputedLike)).toBe(false)
@@ -2150,12 +2148,12 @@ describe('isObserver', () => {
     test('在传入未注册的结构伪造对象时，isObserver 应返回 false', () => {
       const fakeObserverLike = {
         callback: vi.fn(),
-        state: 0,
         children: null,
         disposers: null,
         level: 0,
         parent: null,
         signals: null,
+        state: 0,
       }
 
       expect(isObserver(fakeObserverLike)).toBe(false)
