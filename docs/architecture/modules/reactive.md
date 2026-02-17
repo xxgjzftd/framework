@@ -27,7 +27,7 @@
 3. 写入信号时 `trigger` 传播状态：直接依赖 `STALE`，间接依赖（经 computed）`UNRESOLVED`。
 4. `trigger` 将待执行 observer 加入 `BatchedObservers`，并由 `batch` 在外层回调结束后集中排空。
 5. `syncObserver` 解析祖先链和 computed 依赖，按需执行必要观察者。
-6. `runObserver` 重跑前先 `dispose` 清理旧依赖与清理函数，避免脏订阅。
+6. `runObserver` 重跑前通过内部 `disposeInternal(observer, false)` 清理旧依赖与清理函数，避免脏订阅且不解绑父作用域。
 
 ## 4. API 设计
 
@@ -74,6 +74,7 @@
 - `batch` 回调抛错时，仍会尽量排空当轮已入队 observer；排空结束后统一抛错（单错误原样抛出，多错误使用 `AggregateError`）。
 - 当排空超过 `MAX_FLUSH_ITERATIONS` 时，立即终止本轮排空，将剩余队列中的 observer 状态归一为 `SYNCED` 并清空队列，再进入统一抛错流程。
 - `batch` 非事务语义：不保证对已写入数据做回滚。
+- 公开 `dispose` 仅接收 `scope` 单参数；`detachSelf` 仅作为内部清理策略，由内核路径（如 `runObserver`）使用。
 - 替换父对象后，旧子节点引用保持旧值快照语义。
 
 ### 6.3 本轮已落地能力（P0）
@@ -129,7 +130,7 @@
 | `createScope` | Stable | 作用域所有权与父子层级 | 子作用域手动销毁后的父集合语义未定义 | 手动销毁后不应被父作用域重复处置 | P0 | `RCT-DISP-002` |
 | `runWithScope` | Stable | 在目标 scope 内执行回调并恢复上下文 | `await` 后上下文行为无显式契约 | 明确仅保证同步区间上下文 | P1 | `RCT-ASYNC-001` |
 | `onDispose` | Stable | 注册清理函数 | 依赖 `dispose` 的错误策略，行为边界未文档化 | 与 `dispose` 容错策略保持一致 | P0 | `RCT-DISP-001` |
-| `dispose` | Stable | 递归销毁 scope/observer，解绑依赖并执行 disposer | disposer 抛错时会提前中断，后续清理无法执行 | 尽力清理并聚合错误 | P0 | `RCT-DISP-001` |
+| `dispose` | Stable | 递归销毁 scope/observer，解绑依赖并执行 disposer | disposer 抛错时会提前中断，后续清理无法执行 | 公开 `dispose(scope)` 单参数；内部 `detachSelf` 仅内核使用，并尽力清理后聚合错误 | P0 | `RCT-DISP-001` |
 | `untrack` | Stable | 关闭同步读取追踪 | 异步回调延续段行为容易误解 | 明确不跨 `await` 传播 | P1 | `RCT-ASYNC-001` |
 | `isSignal` / `isComputed` / `isObserver` / `isStoreNode` | Stable | 基于内部注册表（`WeakSet`）的类型守卫 | 对象必须由内核创建并完成注册，外部伪造对象无法命中 | 明确守卫基于内核注册，不把品牌符号作为判定依据 | P0 | `RCT-INT-001` |
 | `ObserverState` | Stable | 明确定义状态枚举 | 状态迁移规则分散在实现细节中 | 附录给出规范化状态迁移表 | P1 | `RCT-ADV-001` |

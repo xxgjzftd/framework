@@ -397,64 +397,8 @@ export function createScope(detached = false): Scope {
  * 销毁作用域，递归清理子作用域并执行清理函数。
  * 如果是观察者，还会断开其与所有信号的连接。
  */
-export function dispose(scope: Scope, detached = false): void {
-  const errors: unknown[] = []
-
-  function traverse(scope: Scope, detached: boolean): void {
-    if (detached) {
-      const parent = scope.parent
-      if (parent?.children) {
-        parent.children.delete(scope)
-        if (parent.children.size === 0) {
-          parent.children = null
-        }
-      }
-      scope.parent = null
-    }
-
-    if (scope.children) {
-      const children = Array.from(scope.children)
-      scope.children = null
-
-      for (const child of children) {
-        try {
-          traverse(child, true)
-        } catch (error) {
-          errors.push(error)
-        }
-      }
-    }
-
-    // 只有 Observer 才需要清理信号依赖
-    if (isObserver(scope)) {
-      if (scope[SIGNALS]) {
-        for (const signal of scope[SIGNALS]) {
-          signal[OBSERVERS]?.delete(scope)
-        }
-        scope[SIGNALS] = null
-      }
-      scope.state = ObserverState.SYNCED
-    }
-
-    if (scope.disposers) {
-      const disposers = scope.disposers
-      scope.disposers = null
-
-      for (const disposer of disposers) {
-        try {
-          disposer()
-        } catch (error) {
-          errors.push(error)
-        }
-      }
-    }
-  }
-
-  traverse(scope, detached)
-
-  if (errors.length > 0) {
-    throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
-  }
+export function dispose(scope: Scope): void {
+  disposeInternal(scope, true)
 }
 
 export function isComputed(value: unknown): value is Computed<unknown> {
@@ -487,7 +431,7 @@ export function onDispose(disposer: VoidFunction): void {
  */
 export function runObserver(observer: Observer): void {
   batch(() => {
-    dispose(observer, false)
+    disposeInternal(observer, false)
 
     const prevTrackingObserver = TrackingObserver
     TrackingObserver = observer
@@ -679,5 +623,65 @@ export function untrack<T>(callback: () => T): T {
     return callback()
   } finally {
     TrackingObserver = prevTracking
+  }
+}
+
+function disposeInternal(scope: Scope, detachSelf: boolean): void {
+  const errors: unknown[] = []
+
+  function traverse(scope: Scope, detachSelf: boolean): void {
+    if (detachSelf) {
+      const parent = scope.parent
+      if (parent?.children) {
+        parent.children.delete(scope)
+        if (parent.children.size === 0) {
+          parent.children = null
+        }
+      }
+      scope.parent = null
+    }
+
+    if (scope.children) {
+      const children = Array.from(scope.children)
+      scope.children = null
+
+      for (const child of children) {
+        try {
+          traverse(child, true)
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+
+    // 只有 Observer 才需要清理信号依赖
+    if (isObserver(scope)) {
+      if (scope[SIGNALS]) {
+        for (const signal of scope[SIGNALS]) {
+          signal[OBSERVERS]?.delete(scope)
+        }
+        scope[SIGNALS] = null
+      }
+      scope.state = ObserverState.SYNCED
+    }
+
+    if (scope.disposers) {
+      const disposers = scope.disposers
+      scope.disposers = null
+
+      for (const disposer of disposers) {
+        try {
+          disposer()
+        } catch (error) {
+          errors.push(error)
+        }
+      }
+    }
+  }
+
+  traverse(scope, detachSelf)
+
+  if (errors.length > 0) {
+    throw new AggregateError(errors, DISPOSE_ERROR_MESSAGE)
   }
 }

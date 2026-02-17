@@ -39,7 +39,7 @@
 | API/能力 | 核心断言 | 最小测试集 |
 | --- | --- | --- |
 | `createStore` | 显式读取追踪、写入触发、路径级响应 | 基础读写、等值不触发、对象/数组路径、父路径替换触发子路径 |
-| `createObserver` + `runObserver` | 默认立即执行、lazy 行为、重跑前清理 | 立即/延迟、依赖切换、TrackingObserver 恢复、异常恢复 |
+| `createObserver` + `runObserver` | 默认立即执行、lazy 行为、重跑前清理 | 立即/延迟、依赖切换、TrackingObserver 恢复、重跑清理不解绑父作用域、异常恢复 |
 | `createComputed` | 惰性、缓存、值变化才触发下游 | 惰性读取、重复读取不重算、链式/菱形、循环依赖异常 |
 | 作用域生命周期（`createScope`/`runWithScope`/`onDispose`/`dispose`） | 所有权正确、销毁递归正确、清理顺序正确 | 挂载与 detached、父销毁对子作用域影响、onDispose 顺序 |
 | 调度（`track`/`trigger`/`syncObserver`/`batch`） | 双向依赖一致、状态传播正确、必要时才重跑 | `STALE/UNRESOLVED` 断言、祖先链同步、异常恢复 |

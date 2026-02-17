@@ -1,6 +1,6 @@
 ﻿import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import type { Computed, Scope } from '../src/reactive'
+import type { Computed, Observer, Scope } from '../src/reactive'
 
 import {
   ObserverState,
@@ -799,6 +799,24 @@ describe('runObserver', () => {
       runObserver(observer)
 
       expect(order).toEqual(['current:start', 'current:end', 'downstream'])
+    })
+
+    test('在父作用域下手动 runObserver 时，observer 不应从父 children 中解绑', () => {
+      const source = createStore(0)
+      const parent = createScope(true)
+      let observer!: Observer
+
+      runWithScope(parent, () => {
+        observer = createObserver(() => {
+          source()
+        }, true)
+      })
+
+      expect(parent.children?.has(observer) ?? false).toBe(true)
+
+      runObserver(observer)
+
+      expect(parent.children?.has(observer) ?? false).toBe(true)
     })
   })
 })
@@ -1840,6 +1858,14 @@ describe('isSignal', () => {
         expect(isSignal(value)).toBe(false)
       },
     )
+
+    test('在传入未注册的结构伪造函数时，isSignal 应返回 false', () => {
+      const fakeSignalLike = Object.assign(() => 1, {
+        observers: null,
+      })
+
+      expect(isSignal(fakeSignalLike)).toBe(false)
+    })
   })
 })
 
@@ -1871,6 +1897,20 @@ describe('isComputed', () => {
         expect(isComputed(value)).toBe(false)
       },
     )
+
+    test('在传入未注册的结构伪造对象时，isComputed 应返回 false', () => {
+      const fakeComputedLike = Object.assign(() => 1, {
+        callback: vi.fn(),
+        state: 0,
+        children: null,
+        disposers: null,
+        level: 0,
+        parent: null,
+        signals: null,
+      })
+
+      expect(isComputed(fakeComputedLike)).toBe(false)
+    })
   })
 })
 
@@ -1902,6 +1942,20 @@ describe('isObserver', () => {
         expect(isObserver(value)).toBe(false)
       },
     )
+
+    test('在传入未注册的结构伪造对象时，isObserver 应返回 false', () => {
+      const fakeObserverLike = {
+        callback: vi.fn(),
+        state: 0,
+        children: null,
+        disposers: null,
+        level: 0,
+        parent: null,
+        signals: null,
+      }
+
+      expect(isObserver(fakeObserverLike)).toBe(false)
+    })
   })
 })
 
@@ -1939,39 +1993,13 @@ describe('isStoreNode', () => {
         expect(isStoreNode(value)).toBe(false)
       },
     )
-  })
-})
 
-describe('类型守卫边界', () => {
-  test('在传入未注册的结构伪造对象时，类型守卫应返回 false', () => {
-    const fakeSignalLike = Object.assign(() => 1, {
-      observers: null,
-    })
-    const fakeComputedLike = Object.assign(() => 1, {
-      callback: vi.fn(),
-      state: 0,
-      children: null,
-      disposers: null,
-      level: 0,
-      parent: null,
-      signals: null,
-    })
-    const fakeObserverLike = {
-      callback: vi.fn(),
-      state: 0,
-      children: null,
-      disposers: null,
-      level: 0,
-      parent: null,
-      signals: null,
-    }
-    const fakeStoreNodeLike = Object.assign(() => ({ value: 1 }), {
-      value: () => 1,
-    })
+    test('在传入未注册的结构伪造函数时，isStoreNode 应返回 false', () => {
+      const fakeStoreNodeLike = Object.assign(() => ({ value: 1 }), {
+        value: () => 1,
+      })
 
-    expect(isSignal(fakeSignalLike)).toBe(false)
-    expect(isComputed(fakeComputedLike)).toBe(false)
-    expect(isObserver(fakeObserverLike)).toBe(false)
-    expect(isStoreNode(fakeStoreNodeLike)).toBe(false)
+      expect(isStoreNode(fakeStoreNodeLike)).toBe(false)
+    })
   })
 })
