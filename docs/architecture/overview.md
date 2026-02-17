@@ -29,7 +29,7 @@
 - 生命周期以 `Scope` 为所有权边界，清理行为必须可递归收敛。
 
 ## 6. 文档地图
-- 写新架构文档前，应先阅读：`docs/architecture/policy/writing-guidelines.md`
+- 写新架构文档前，应先阅读：`docs/architecture/policy/doc-spec.md`
 - 架构总览：`docs/architecture/overview.md`
 - 响应式模块设计：`docs/architecture/modules/reactive.md`
 - 渲染模块设计：`docs/architecture/modules/render.md`

@@ -1,6 +1,6 @@
 # `render.ts` 单元测试规格（TDD）
 
-本文档定义渲染模块的测试组织方式与最小覆盖要求，配合 `docs/test/policy/guidelines.md` 使用。
+本文档定义渲染模块的测试组织方式与最小覆盖要求，配合 `docs/test/policy/code-spec.md` 使用。
 
 ## 1. 文档目标与范围
 
@@ -78,4 +78,4 @@
 - P0 用例全部覆盖并稳定通过。
 - 关键 DOM 复用场景有显式引用断言（`toBe`）。
 - 列表两种动态策略均有独立回归集。
-- 测试命名、断言风格、隔离性符合 `docs/test/policy/guidelines.md`。
+- 测试命名、断言风格、隔离性符合 `docs/test/policy/code-spec.md`。

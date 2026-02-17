@@ -58,7 +58,7 @@
 
 测试映射：
 - 规格：`docs/test/modules/render.md`
-- 总则：`docs/test/policy/guidelines.md`
+- 总则：`docs/test/policy/code-spec.md`
 - 实际用例：`test/render.test.ts`
 
 阅读顺序：

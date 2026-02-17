@@ -51,6 +51,6 @@
 
 ## 6. 完成标准（DoD）
 - 本文矩阵中的每个 API/能力在 `test/reactive.test.ts` 有可追踪用例。
-- 测试命名、断言、隔离性符合 `docs/test/policy/guidelines.md`。
+- 测试命名、断言、隔离性符合 `docs/test/policy/code-spec.md`。
 - 跨 API 场景与回归清单均有对应测试保护。
 - 新增行为先更新本规格，再新增或修改测试用例。

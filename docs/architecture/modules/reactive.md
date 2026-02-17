@@ -72,7 +72,7 @@
 ## 6. 协作关系
 - 与 `render` 模块：渲染层通过 `createObserver` 绑定动态区间，通过 `isSignal`/`isStoreNode` 分流策略。
 - 与测试模块：行为契约由 `docs/test/modules/reactive.md` 定义，具体用例位于 `test/reactive.test.ts`。
-- 与通用规范：测试编写与命名遵循 `docs/test/policy/guidelines.md`。
+- 与通用规范：测试编写与命名遵循 `docs/test/policy/code-spec.md`。
 
 ## 7. 已知限制与非目标
 - `runWithScope` 与 `untrack` 仅保证同步区间语义，不跨 `await` 自动传播上下文。
