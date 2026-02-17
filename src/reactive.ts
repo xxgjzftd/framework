@@ -1,14 +1,14 @@
 import { get, set } from './utils'
 
-export const ROOT = Symbol('ROOT')
-export const PATH = Symbol('PATH')
-export const VALUE = Symbol('VALUE')
-export const SELF = Symbol('SELF')
-export const PARENT = Symbol('PARENT')
-export const CHILDREN = Symbol('CHILDREN')
-export const OBSERVERS = Symbol('OBSERVERS')
+const ROOT = Symbol('ROOT')
+const PATH = Symbol('PATH')
+const VALUE = Symbol('VALUE')
+const SELF = Symbol('SELF')
+const PARENT = Symbol('PARENT')
+const CHILDREN = Symbol('CHILDREN')
+const OBSERVERS = Symbol('OBSERVERS')
 
-export const SIGNALS = Symbol('SIGNALS')
+const SIGNALS = Symbol('SIGNALS')
 
 const MAX_FLUSH_ITERATIONS = 10000
 const MAX_FLUSH_ITERATIONS_ERROR_MESSAGE = `Maximum observer flush iterations exceeded (${String(MAX_FLUSH_ITERATIONS)})`
@@ -87,6 +87,11 @@ export interface Scope {
 }
 export type Setter<V> = (value: ((value: V) => V) | V) => void
 
+export interface WatchOptions<V> {
+  equals?: EqualityFn<V>
+  immediate?: boolean
+}
+
 interface ComputedOptions<V> {
   equals?: EqualityFn<V>
 }
@@ -130,7 +135,7 @@ type Children<V> = V extends object
 /**
  * StoreNode 的内部原始数据结构。
  */
-interface StoreNodeRaw<V> extends Signal<V>, VoidFunction {
+interface StoreNodeRaw<V> extends Signal<V> {
   /**
    * 缓存的子节点。
    */
@@ -256,17 +261,17 @@ function createStoreInternal(
 /**
  * 当前活跃的作用域，用于所有权管理和清理函数注册。
  */
-export let ActiveScope: null | Scope = null
+let ActiveScope: null | Scope = null
 
 /**
  * 当前正在追踪依赖的观察者。
  */
-export let TrackingObserver: null | Observer = null
+let TrackingObserver: null | Observer = null
 
 /**
  * 在 `batch` 期间收集的待运行观察者。
  */
-export let BatchedObservers: null | Set<Observer> = null
+let BatchedObservers: null | Set<Observer> = null
 
 /**
  * 将多次更新合并为一次，延迟执行观察者直到回调结束。
@@ -465,6 +470,13 @@ export function onDispose(disposer: VoidFunction): void {
   if (ActiveScope) {
     ;(ActiveScope.disposers ?? (ActiveScope.disposers = [])).push(disposer)
   }
+}
+
+/**
+ * 在非追踪模式下读取信号当前值。
+ */
+export function peek<V>(signal: Getter<V>): V {
+  return untrack(signal)
 }
 
 /**
@@ -668,6 +680,45 @@ export function untrack<T>(callback: () => T): T {
   } finally {
     TrackingObserver = prevTracking
   }
+}
+
+/**
+ * 监听 source 的值变化，并在变化时执行回调。
+ *
+ * 默认不立即执行回调；若 `immediate` 为 `true`，会在首次求值后立即执行一次，
+ * 此时 `prev` 为 `undefined`。
+ */
+export function watch<V>(
+  source: Getter<V>,
+  callback: (value: V, prev: undefined | V) => void,
+  options?: WatchOptions<V>,
+): Observer {
+  const equals = (options?.equals ?? DEFAULT_EQUALS) as EqualityFn<unknown>
+  let initialized = false
+  let prevValue!: V
+
+  return createObserver(() => {
+    const nextValue = source()
+
+    if (!initialized) {
+      initialized = true
+      prevValue = nextValue
+      if (options?.immediate) {
+        untrack(() => {
+          callback(nextValue, undefined)
+        })
+      }
+      return
+    }
+
+    if (!equals(prevValue, nextValue)) {
+      const prev = prevValue
+      prevValue = nextValue
+      untrack(() => {
+        callback(nextValue, prev)
+      })
+    }
+  })
 }
 
 function disposeInternal(scope: Scope, detachSelf: boolean): void {

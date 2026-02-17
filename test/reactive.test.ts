@@ -15,12 +15,14 @@ import {
   isStoreNode,
   ObserverState,
   onDispose,
+  peek,
   runObserver,
   runWithScope,
   syncObserver,
   track,
   trigger,
   untrack,
+  watch,
 } from '../src/reactive'
 
 afterEach(() => {
@@ -1819,6 +1821,40 @@ describe('batch', () => {
       expect(runCount).toBe(2)
     })
 
+    test('在链式 observer 触发中，应保持单批次顺序稳定且同批去重', () => {
+      const source = createStore(0)
+      const middle = createStore(0)
+      const target = createStore(0)
+      const order: string[] = []
+
+      createObserver(() => {
+        source()
+        order.push('source')
+        middle((value) => value + 1)
+        middle((value) => value + 1)
+      })
+
+      createObserver(() => {
+        middle()
+        order.push('middle')
+        target((value) => value + 1)
+      })
+
+      createObserver(() => {
+        target()
+        order.push('target')
+      })
+
+      order.length = 0
+
+      batch(() => {
+        source(1)
+        source(2)
+      })
+
+      expect(order).toEqual(['source', 'middle', 'target'])
+    })
+
     test('在 batch 抛错后，当轮已入队 observer 仍应执行并在后续继续可用', () => {
       const source = createStore(1)
       let runCount = 0
@@ -2030,6 +2066,118 @@ describe('untrack', () => {
 
       untrackedSource(2)
       expect(runCount).toBe(2)
+    })
+  })
+})
+
+describe('peek', () => {
+  describe('核心路径', () => {
+    test('在读取 signal 时，peek 应返回当前值', () => {
+      const source = createStore(1)
+
+      expect(peek(source)).toBe(1)
+    })
+
+    test('在 observer 中使用 peek 读取时，不应建立依赖', () => {
+      const source = createStore(1)
+      let runCount = 0
+
+      createObserver(() => {
+        peek(source)
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      source(2)
+
+      expect(runCount).toBe(1)
+    })
+  })
+})
+
+describe('watch', () => {
+  describe('核心路径', () => {
+    test('在 source 变化时，watch 应收到新旧值', () => {
+      const source = createStore(1)
+      const calls: [number, number | undefined][] = []
+      const watcher = watch(source, (value, prev) => {
+        calls.push([value, prev])
+      })
+
+      expect(calls).toEqual([])
+
+      source(2)
+      source(3)
+
+      expect(calls).toEqual([
+        [2, 1],
+        [3, 2],
+      ])
+
+      dispose(watcher)
+    })
+
+    test('在 immediate 为 true 时，watch 应先执行一次初始回调', () => {
+      const source = createStore(1)
+      const calls: [number, number | undefined][] = []
+      const watcher = watch(
+        source,
+        (value, prev) => {
+          calls.push([value, prev])
+        },
+        { immediate: true },
+      )
+
+      expect(calls).toEqual([[1, undefined]])
+
+      source(2)
+
+      expect(calls).toEqual([
+        [1, undefined],
+        [2, 1],
+      ])
+
+      dispose(watcher)
+    })
+  })
+
+  describe('边界条件', () => {
+    test('在 callback 内读取其它 signal 时，不应把 callback 读取纳入依赖', () => {
+      const source = createStore(1)
+      const extra = createStore(10)
+      let callbackRuns = 0
+      const watcher = watch(source, () => {
+        extra()
+        callbackRuns++
+      })
+
+      source(2)
+      expect(callbackRuns).toBe(1)
+
+      extra(20)
+      expect(callbackRuns).toBe(1)
+
+      dispose(watcher)
+    })
+
+    test('在使用自定义 equals 时，语义等值变化不应触发 callback', () => {
+      const source = createStore({ id: 1, value: 'a' })
+      const calls: string[] = []
+      const watcher = watch(
+        source,
+        (value, prev) => {
+          calls.push(`${String(prev?.id ?? -1)}->${String(value.id)}`)
+        },
+        { equals: (prev, next) => prev.id === next.id },
+      )
+
+      source({ id: 1, value: 'b' })
+      source({ id: 2, value: 'c' })
+
+      expect(calls).toEqual(['1->2'])
+
+      dispose(watcher)
     })
   })
 })

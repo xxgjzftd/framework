@@ -33,8 +33,8 @@
 响应式 API（`src/reactive.ts`）：
 - 状态：`createStore`
 - 派生：`createComputed`
-- 副作用：`createObserver`
-- 调度：`batch`、`untrack`
+- 副作用：`createObserver`、`watch`
+- 调度：`batch`、`untrack`、`peek`
 - 生命周期：`createScope`、`runWithScope`、`onDispose`、`dispose`
 
 渲染 API（`src/render.ts`）：
@@ -56,7 +56,7 @@
 
 - 依赖收集是显式的：只有调用 `signal()` 才会建立依赖。
 - 更新默认同步完成，`batch` 仅合并同一同步阶段执行。
-- Store 写入使用 `===` 判等，等值写入不触发更新。
+- Store 写入默认使用 `Object.is` 判等，根节点可配置自定义比较器。
 - `repeat(StoreNode<T[]>)` 当前实现为索引缓存策略，`keyFn` 仅用于普通信号列表分支。
 
 ## 7. 测试映射与阅读路径

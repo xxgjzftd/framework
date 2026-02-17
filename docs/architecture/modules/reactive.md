@@ -35,9 +35,9 @@
 
 | 稳定级别 | 范围 | 约束 |
 | --- | --- | --- |
-| `Stable` | `createStore`、`createComputed`、`createObserver`、`createScope`、`runWithScope`、`onDispose`、`dispose`、`batch`、`untrack`、`isSignal`、`isComputed`、`isObserver`、`isStoreNode` | 对外长期使用接口，默认仅增量兼容。 |
+| `Stable` | `createStore`、`createComputed`、`createObserver`、`watch`、`createScope`、`runWithScope`、`onDispose`、`dispose`、`batch`、`untrack`、`peek`、`isSignal`、`isComputed`、`isObserver`、`isStoreNode` | 对外长期使用接口，默认仅增量兼容。 |
 | `Advanced` | `track`、`trigger`、`syncObserver`、`runObserver` | 面向内核协作和高阶场景，允许内部实现演进。 |
-| `Internal` | `ROOT`、`PATH`、`VALUE`、`SELF`、`PARENT`、`CHILDREN`、`OBSERVERS`、`SIGNALS`、`ActiveScope`、`TrackingObserver`、`BatchedObservers` | 内部实现细节导出，不承诺稳定语义。 |
+| `Internal` | `ROOT`、`PATH`、`VALUE`、`SELF`、`PARENT`、`CHILDREN`、`OBSERVERS`、`SIGNALS`、`ActiveScope`、`TrackingObserver`、`BatchedObservers` | 文件私有实现细节，不通过入口层导出。 |
 
 ### 4.2 兼容策略
 
@@ -46,6 +46,7 @@
 - 后续演进以新增能力和内部行为强化为主。
 - 例外说明：本轮移除了 `flushObservers` 与品牌 symbol 导出（`OBSERVER`/`COMPUTED`/`SIGNAL`/`STORE_NODE`），属于破坏性变更，调用方需完成迁移。
 - `createStore` / `createComputed` 新增可选 `equals` 比较器，默认使用 `Object.is`。
+- 入口层不再暴露 internal 标识与运行时上下文变量。
 
 ## 5. 与其它系统协作点
 
@@ -53,7 +54,7 @@
   - `createObserver` 驱动动态 DOM 更新。
   - `createComputed` 支撑 `cond` / `repeat` 等派生渲染。
   - `isSignal` / `isStoreNode` 用于渲染分支选择。
-  - `untrack` 避免初始解析误收集依赖。
+  - `peek` / `untrack` 避免初始解析误收集依赖。
 - 与测试模块：
   - 行为契约由 `docs/test/modules/reactive.md` 固化。
   - 关键风险由架构缺口测试 ID（`RCT-*`）追踪。
@@ -107,7 +108,7 @@
 - 重入与无限触发防护（`RCT-SCHED-001`、`RCT-SCHED-002`）已实现。
 - `dispose` 容错清理（`RCT-DISP-001`）已实现。
 - 子作用域手动销毁后的父子解绑语义（`RCT-DISP-002`）已实现。
-- 内部导出边界治理（`RCT-INT-001`）已实现。
+- 内部导出边界治理（`RCT-INT-001`、`RCT-INT-002`）已实现。
 
 ### P1（待下一阶段补齐）
 
@@ -134,10 +135,12 @@
 | `onDispose` | Stable | 注册清理函数；无活动作用域时 no-op | 无关键缺口 | 与 `dispose` 容错策略保持一致 | P0 | `RCT-DISP-001` |
 | `dispose` | Stable | 递归销毁 scope/observer，解绑依赖并执行 disposer | disposer 抛错时会提前中断，后续清理无法执行 | 公开 `dispose(scope)` 单参数；内部 `detachSelf` 仅内核使用，并尽力清理后聚合错误 | P0 | `RCT-DISP-001` |
 | `untrack` | Stable | 关闭同步读取追踪 | 无关键缺口 | 明确仅作用于同步区间，不跨 `await` 自动传播 | P0 | `RCT-ASYNC-001` |
+| `peek` | Stable | 非追踪读取语法糖 | 无关键缺口 | 用于替代 `untrack(() => signal())` 样板调用 | P0 | - |
+| `watch` | Stable | 监听 source 变化并回调（支持 `immediate` 与自定义比较器） | 无关键缺口 | callback 不参与依赖收集，回调仅由 source 变化驱动 | P0 | - |
 | `isSignal` / `isComputed` / `isObserver` / `isStoreNode` | Stable | 基于内部注册表（`WeakSet`）的类型守卫 | 对象必须由内核创建并完成注册，外部伪造对象无法命中 | 明确守卫基于内核注册，不把品牌符号作为判定依据 | P0 | `RCT-INT-001` |
 | `ObserverState` | Stable | 明确定义状态枚举 | 状态迁移规则分散在实现细节中 | 附录给出规范化状态迁移表 | P1 | `RCT-ADV-001` |
-| `ROOT` / `PATH` / `VALUE` / `SELF` / `PARENT` / `CHILDREN` / `OBSERVERS` / `SIGNALS` | Internal | 支撑 store 图和依赖结构 | 外部依赖内部结构将导致升级脆弱性 | 标记为 Internal，不承诺稳定 | P0 | `RCT-INT-001` |
-| `ActiveScope` / `TrackingObserver` / `BatchedObservers` | Internal | 运行时上下文容器 | 外部读写可能破坏调度不变量 | 标记为 Internal，仅供内核协作 | P0 | `RCT-INT-001` |
+| `ROOT` / `PATH` / `VALUE` / `SELF` / `PARENT` / `CHILDREN` / `OBSERVERS` / `SIGNALS`（非导出） | Internal | 支撑 store 图和依赖结构 | 外部依赖内部结构将导致升级脆弱性 | 标记为 Internal，不通过入口层暴露 | P0 | `RCT-INT-002` |
+| `ActiveScope` / `TrackingObserver` / `BatchedObservers`（非导出） | Internal | 运行时上下文容器 | 外部读写可能破坏调度不变量 | 标记为 Internal，不通过入口层暴露 | P0 | `RCT-INT-002` |
 | 类型导出：`Computed`、`ComputedGetter`、`Getter`、`Observer`、`Scope`、`Setter`、`Signal`、`StoreNode` | Stable（类型层） | 提供 TS 类型契约 | 运行时行为与类型语义可能出现偏差 | 保持类型文档与运行时契约同步 | P2 | - |
 
 ## 10. 术语与状态机附录

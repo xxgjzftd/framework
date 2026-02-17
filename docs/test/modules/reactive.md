@@ -45,6 +45,8 @@
 | 调度（`track`/`trigger`/`syncObserver`/`batch`） | 双向依赖一致、状态传播正确、必要时才重跑 | `STALE/UNRESOLVED` 断言、祖先链同步、`trigger(computed)` 契约、异常恢复 |
 | `batch` | 同步阶段合并触发 | 批内多次更新只执行一次、嵌套 batch、嵌套触发顺序与同批去重、异常下继续排空、阈值溢出时剩余队列 observer 状态归一并清队列、单错原样抛出/多错聚合抛出 |
 | `untrack` | 非追踪读取不建依赖 | 部分依赖、同步边界（不跨 `await`）、异常恢复、返回值透传 |
+| `peek` | 非追踪读取语法糖 | 返回当前值、不建立依赖 |
+| `watch` | 监听 source 变化并回调 | 默认非 immediate、`immediate`、自定义比较器、callback 不参与依赖收集 |
 | 类型守卫 | 注册识别正确 | 响应式对象 true、普通值 false、未注册结构对象 false |
 
 ## 5. 跨 API 场景（集成语义）
@@ -97,6 +99,7 @@
 | `RCT-ORD-001` | `batch`/observer 执行期间嵌套触发下的顺序保证 | 当前 observer 在回调中触发其他 observer | 通过 `runObserver`/`trigger` 触发调度 | 当前 observer 先完整结束，再执行后续 observer；同批次不重复执行同一 observer | P1 | 已落地 |
 | `RCT-ASYNC-001` | `runWithScope` / `untrack` 的同步边界 | 在异步回调中使用 `runWithScope` 或 `untrack` | `await` 前后分别注册/读取 | `await` 后不继承同步上下文；行为符合“仅同步区间生效”约定 | P1 | 已落地 |
 | `RCT-INT-001` | 非注册对象伪造风险的契约边界 | 构造结构上类似 signal/computed/observer/storeNode 的未注册对象 | 调用 `isSignal` / `isObserver` 等守卫 | 未注册对象无法通过 registry 校验；守卫仅认可内核注册对象 | P0 | 已落地 |
+| `RCT-INT-002` | 入口层不暴露 internal 导出 | 通过模块入口导入 reactive API | 检查导出成员集合 | internal 符号与运行时上下文变量不可见 | P0 | 已落地 |
 
 ## 10. 非目标行为（需文档化）
 

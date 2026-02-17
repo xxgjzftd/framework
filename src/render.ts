@@ -6,10 +6,10 @@ import {
   isSignal,
   isStoreNode,
   onDispose,
+  peek,
   runWithScope,
   type Signal,
   type StoreNode,
-  untrack,
 } from './reactive'
 
 export type Component<P extends object> = RenderFactory<P[]>
@@ -400,9 +400,9 @@ function resolve(renderable: Renderable, hold = false): ResolveResult {
   }
 
   if (isSignal(renderable)) {
-    // 使用 untrack 获取当前值而不创建依赖
+    // 使用 peek 获取当前值而不创建依赖
     const r = resolve(
-      untrack(() => renderable()),
+      peek(renderable),
       true,
     )
     return {
