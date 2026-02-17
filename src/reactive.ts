@@ -42,6 +42,8 @@ export interface Computed<V> extends Observer, Signal<V> {}
 
 export type ComputedGetter<P, N extends P = P> = (prev: P) => N
 
+export type EqualityFn<V> = (prev: V, next: V) => boolean
+
 export type Getter<V> = () => V
 
 /**
@@ -83,8 +85,22 @@ export interface Scope {
    */
   parent: null | Scope
 }
-
 export type Setter<V> = (value: ((value: V) => V) | V) => void
+
+interface ComputedOptions<V> {
+  equals?: EqualityFn<V>
+}
+
+interface StoreOptions<V> {
+  equals?: EqualityFn<V>
+}
+
+interface StoreRoot {
+  equals: EqualityFn<unknown>
+  value: unknown
+}
+
+const DEFAULT_EQUALS: EqualityFn<unknown> = Object.is
 
 /**
  * 可观察的信号 (Signal)。
@@ -133,7 +149,7 @@ interface StoreNodeRaw<V> extends Signal<V>, VoidFunction {
   /**
    * 所有节点共享的根数据容器。
    */
-  readonly [ROOT]: { value: unknown }
+  readonly [ROOT]: StoreRoot
 
   /**
    * 指向 StoreNode 代理对象本身。
@@ -156,16 +172,17 @@ const handler: ProxyHandler<StoreNodeRaw<unknown>> = {
       track(self)
       return self[VALUE]
     } else {
+      const root = target[ROOT]
       const prevValue = self[VALUE]
 
       let value = args[0] as unknown
       if (typeof value === 'function') {
         value = (value as (value: unknown) => unknown)(prevValue)
       }
-      if (prevValue === value) return
-
-      const root = target[ROOT]
       const path = target[PATH]
+      const equals = path.length === 0 ? root.equals : DEFAULT_EQUALS
+      if (equals(prevValue, value)) return
+
       if (!path.length) {
         root.value = value
       } else {
@@ -197,12 +214,22 @@ const handler: ProxyHandler<StoreNodeRaw<unknown>> = {
   },
 }
 
-export function createStore<R>(source: R): StoreNode<R> {
-  return createStoreInternal({ value: source }, []) as StoreNode<R>
+export function createStore<R>(
+  source: R,
+  options?: StoreOptions<R>,
+): StoreNode<R> {
+  // 自定义比较器仅用于根节点写入，子路径写入保持 Object.is 语义。
+  return createStoreInternal(
+    {
+      equals: (options?.equals ?? DEFAULT_EQUALS) as EqualityFn<unknown>,
+      value: source,
+    },
+    [],
+  ) as StoreNode<R>
 }
 
 function createStoreInternal(
-  root: { value: unknown },
+  root: StoreRoot,
   path: PropertyKey[],
   parent?: StoreNode<unknown>,
 ): StoreNode<unknown> {
@@ -302,16 +329,26 @@ export function createComputed<V>(
 ): Computed<V>
 
 export function createComputed<V>(
+  getter: ComputedGetter<NoInfer<V> | undefined, V>,
+  init: undefined,
+  options: ComputedOptions<V>,
+): Computed<V>
+
+export function createComputed<V>(
   getter: ComputedGetter<NoInfer<V>, V>,
   init: V,
+  options?: ComputedOptions<V>,
 ): Computed<V>
 
 export function createComputed<V>(
   getter: ComputedGetter<NoInfer<V> | undefined, V>,
   init?: V,
+  options?: ComputedOptions<V>,
 ): Computed<V> {
   let computing = false
   let value = init
+  const equals = (options?.equals ?? DEFAULT_EQUALS) as EqualityFn<unknown>
+  let initialized = init !== undefined
 
   const computed = Object.assign(
     () => {
@@ -332,8 +369,11 @@ export function createComputed<V>(
     { [OBSERVERS]: null },
     createObserver(() => {
       const prevValue = value
-      value = getter(prevValue)
-      if (value !== prevValue) {
+      const nextValue = getter(prevValue)
+      const changed = !initialized || !equals(prevValue, nextValue)
+      initialized = true
+      value = nextValue
+      if (changed) {
         trigger(computed)
       }
     }, true),
@@ -419,6 +459,7 @@ export function isStoreNode(value: unknown): value is StoreNode<unknown> {
 
 /**
  * 注册一个在作用域销毁时运行的清理函数。
+ * 如果当前不存在活动作用域，则为 no-op。
  */
 export function onDispose(disposer: VoidFunction): void {
   if (ActiveScope) {
@@ -448,6 +489,7 @@ export function runObserver(observer: Observer): void {
  *
  * 在执行期间，所有创建的 Scope 和 onCleanup 注册的函数
  * 都会归属于该作用域。执行结束后自动恢复原来的作用域。
+ * 仅保证同步区间内的作用域绑定，不跨 `await` 自动传播。
  *
  * @param scope 要在其内执行的目标作用域
  * @param callback 要执行的函数
@@ -566,6 +608,7 @@ export function track(signal: Signal<unknown>): void {
  *
  * 将直接依赖此信号的观察者标记为 `STALE`，间接依赖的（通过 Computed）标记为 `UNRESOLVED`，
  * 并调度普通观察者准备执行。
+ * 允许传入 `Computed`；其行为是传播状态并入队下游观察者，不保证立即执行。
  */
 export function trigger(signal: Signal<unknown>): void {
   if (signal[OBSERVERS]) {
@@ -615,6 +658,7 @@ export function trigger(signal: Signal<unknown>): void {
 
 /**
  * 在一个非追踪的上下文中执行函数，期间读取的信号不会成为依赖。
+ * 仅保证同步区间内禁用追踪，不跨 `await` 自动传播。
  */
 export function untrack<T>(callback: () => T): T {
   const prevTracking = TrackingObserver

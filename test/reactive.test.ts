@@ -151,6 +151,47 @@ describe('createStore', () => {
       expect(runCount).toBe(1)
     })
 
+    test('在使用自定义 equals 时，写入语义等值结果应不触发更新', () => {
+      const store = createStore(
+        { count: 1 },
+        { equals: (prev, next) => prev.count === next.count },
+      )
+      let runCount = 0
+
+      createObserver(() => {
+        store()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      store({ count: 1 })
+      expect(runCount).toBe(1)
+
+      store({ count: 2 })
+      expect(runCount).toBe(2)
+    })
+
+    test('在配置根节点 equals 时，子路径写入仍应使用默认比较语义', () => {
+      const store = createStore(
+        { nested: { value: 1 } },
+        { equals: () => true },
+      )
+      let runCount = 0
+
+      createObserver(() => {
+        store.nested.value()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      store.nested.value(2)
+
+      expect(runCount).toBe(2)
+      expect(store.nested.value()).toBe(2)
+    })
+
     test('在写入不同值时，依赖观察者应重新执行', () => {
       const store = createStore(1)
       let runCount = 0
@@ -200,6 +241,38 @@ describe('createStore', () => {
       const store = createStore(Number.NaN)
 
       expect(store()).toBeNaN()
+    })
+
+    test('在连续写入 NaN 时，默认 Object.is 语义下不应触发更新', () => {
+      const store = createStore(Number.NaN)
+      let runCount = 0
+
+      createObserver(() => {
+        store()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      store(Number.NaN)
+
+      expect(runCount).toBe(1)
+    })
+
+    test('在 -0 与 0 互相写入时，默认 Object.is 语义下应视为变化', () => {
+      const store = createStore(-0)
+      let runCount = 0
+
+      createObserver(() => {
+        store()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      store(0)
+
+      expect(runCount).toBe(2)
     })
 
     test('在初值为 Infinity 时，读取应返回 Infinity', () => {
@@ -377,6 +450,29 @@ describe('createComputed', () => {
 
       expect(accumulated()).toBe(102)
     })
+
+    test('在提供自定义 equals 时，computed 应按自定义语义决定是否触发下游', () => {
+      const source = createStore(1)
+      const parity = createComputed(
+        () => ({ value: source() % 2 }),
+        undefined,
+        { equals: (prev, next) => prev.value === next.value },
+      )
+      let runCount = 0
+
+      createObserver(() => {
+        parity()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      source(3)
+      expect(runCount).toBe(1)
+
+      source(2)
+      expect(runCount).toBe(2)
+    })
   })
 
   describe('边界条件', () => {
@@ -419,6 +515,26 @@ describe('createComputed', () => {
   })
 
   describe('回归用例', () => {
+    test('在 computed 输出稳定为 NaN 时，默认 Object.is 语义下下游不应重跑', () => {
+      const source = createStore(1)
+      const nanValue = createComputed(() => {
+        source()
+        return Number.NaN
+      })
+      let runCount = 0
+
+      createObserver(() => {
+        nanValue()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      source(2)
+
+      expect(runCount).toBe(1)
+    })
+
     test('在 computed 输出不变时，下游 observer 应不重新执行', () => {
       const source = createStore(1)
       const isPositive = createComputed(() => source() > 0)
@@ -960,6 +1076,21 @@ describe('runWithScope', () => {
       dispose(parent)
       expect(calls).toEqual(['child', 'parent-1', 'parent-2'])
     })
+
+    test('在 runWithScope 跨 await 后注册 onDispose 时，不应继承原作用域', async () => {
+      const scope = createScope(true)
+      const calls: string[] = []
+
+      await runWithScope(scope, async () => {
+        onDispose(() => calls.push('sync'))
+        await Promise.resolve()
+        onDispose(() => calls.push('after-await'))
+      })
+
+      dispose(scope)
+
+      expect(calls).toEqual(['sync'])
+    })
   })
 
   describe('异常路径', () => {
@@ -1361,6 +1492,27 @@ describe('trigger', () => {
       expect(runCount1).toBe(2)
       expect(runCount2).toBe(2)
     })
+
+    test('在 batch 中手动 trigger computed 时，应在 batch 结束后触发下游 observer', () => {
+      const source = createStore(1)
+      const doubled = createComputed(() => source() * 2)
+      const order: string[] = []
+
+      createObserver(() => {
+        order.push(`observer:${String(doubled())}`)
+      })
+
+      order.length = 0
+
+      batch(() => {
+        order.push('batch:start')
+        trigger(doubled)
+        order.push('batch:end')
+        expect(order).toEqual(['batch:start', 'batch:end'])
+      })
+
+      expect(order).toEqual(['batch:start', 'batch:end', 'observer:2'])
+    })
   })
 
   describe('边界条件', () => {
@@ -1647,6 +1799,26 @@ describe('batch', () => {
   })
 
   describe('回归用例', () => {
+    test('在同一 batch 内 source 更新与 trigger(computed) 并存时，下游 observer 应仅执行一次', () => {
+      const source = createStore(1)
+      const doubled = createComputed(() => source() * 2)
+      let runCount = 0
+
+      createObserver(() => {
+        doubled()
+        runCount++
+      })
+
+      expect(runCount).toBe(1)
+
+      batch(() => {
+        source(2)
+        trigger(doubled)
+      })
+
+      expect(runCount).toBe(2)
+    })
+
     test('在 batch 抛错后，当轮已入队 observer 仍应执行并在后续继续可用', () => {
       const source = createStore(1)
       let runCount = 0
@@ -1787,6 +1959,38 @@ describe('untrack', () => {
       source(2)
 
       expect(runCount).toBe(1)
+    })
+
+    test('在 untrack 的 async 回调跨 await 时，前后读取都不应建立依赖', async () => {
+      const source = createStore(1)
+      let observerRunCount = 0
+      let asyncReadCount = 0
+      let resolveDone!: () => void
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve
+      })
+
+      createObserver(() => {
+        void untrack(async () => {
+          source()
+          asyncReadCount++
+          await Promise.resolve()
+          source()
+          asyncReadCount++
+          resolveDone()
+        })
+        observerRunCount++
+      })
+
+      await done
+
+      expect(observerRunCount).toBe(1)
+      expect(asyncReadCount).toBe(2)
+
+      source(2)
+
+      expect(observerRunCount).toBe(1)
+      expect(asyncReadCount).toBe(2)
     })
   })
 
