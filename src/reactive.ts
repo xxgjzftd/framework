@@ -85,6 +85,7 @@ export interface Scope {
    */
   parent: null | Scope
 }
+
 export type Setter<V> = (value: ((value: V) => V) | V) => void
 
 export interface WatchOptions<V> {
@@ -411,6 +412,7 @@ export function createObserver(callback: VoidFunction, lazy = false): Observer {
   }
   return observer
 }
+
 /**
  * 创建作用域，用于管理子作用域和清理函数生命周期。
  *
@@ -438,6 +440,7 @@ export function createScope(detached = false): Scope {
   }
   return scope
 }
+
 /**
  * 销毁作用域，递归清理子作用域并执行清理函数。
  * 如果是观察者，还会断开其与所有信号的连接。
