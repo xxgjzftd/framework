@@ -16,15 +16,7 @@ npm run test
 npm run dev
 ```
 
-## 文档导航
-
-- 文档总索引：`docs/README.md`
-- 架构总览：`docs/architecture/overview.md`
-- 响应式设计：`docs/architecture/modules/reactive.md`
-- 渲染设计：`docs/architecture/modules/render.md`
-- 测试总规范：`docs/test/policy/code-spec.md`
-- 响应式测试规格：`docs/test/modules/reactive.md`
-- 渲染测试规格：`docs/test/modules/render.md`
+## 文档索引
 
 ## 当前范围
 
