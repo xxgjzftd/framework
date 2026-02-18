@@ -43,7 +43,7 @@
 3. 触发更新时，由 `trigger` 将直接依赖标记为 `STALE`，并将经 `Computed` 传播的依赖标记为 `UNRESOLVED`。
 4. 同一同步阶段内，`batch` 去重并合并 observer 执行计划，且不承诺事务回滚语义。
 5. 调度排空时，`syncObserver` 先解析上游依赖，再决定是否执行当前 observer，以避免不必要重跑。
-6. 执行 `runObserver` 前应清理旧依赖与旧 disposer，执行后以本轮依赖关系替换旧关系。
+6. 执行 `runObserver` 前清理旧依赖与旧 disposer，执行后重建依赖关系。
 
 ## 4. API 合同（分组）
 
