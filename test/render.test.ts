@@ -483,6 +483,7 @@ describe('insert', () => {
       insert(source, parent)
       const node = parent.firstChild
       expect(node).not.toBeNull()
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
       parent.removeChild(node!)
 
       expect(() => {

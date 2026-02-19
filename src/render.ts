@@ -8,9 +8,9 @@ import {
   onDispose,
   peek,
   runWithScope,
-  track,
   type Signal,
   type StoreNode,
+  track,
 } from './reactive'
 
 export type Component<P extends object> = RenderFactory<P[]>
@@ -37,6 +37,13 @@ export type WithSignal<T> = {
   [K in keyof T]: T[K] extends Renderable ? Signal<T[K]> | T[K] : T[K]
 }
 
+interface PendingEntry {
+  count: number
+  pending: PendingEntry[]
+  signal: Signal<Renderable>
+  start: number
+}
+
 interface ResolveResult {
   nodes: VNode[]
   /**
@@ -47,13 +54,6 @@ interface ResolveResult {
 
 /** 虚拟节点：null 延迟创建注释占位符，string 延迟创建文本节点 */
 type VNode = Node | null | string
-
-interface PendingEntry {
-  count: number
-  init: ResolveResult
-  signal: Signal<Renderable>
-  start: number
-}
 
 /**
  * 响应式设置元素 HTML 属性。
@@ -109,8 +109,8 @@ export function insert(
       parent.insertBefore(node, anchor)
     }
 
-    for (const pending of r.pending) {
-      active(pending, nodes.slice(pending.start, pending.start + pending.count))
+    for (const pe of r.pending) {
+      active(pe, nodes.slice(pe.start, pe.start + pe.count))
     }
   })
 
@@ -280,21 +280,22 @@ export function repeat<T>(
 function active(entry: PendingEntry, nodes: Node[]) {
   let initial = true
   createObserver(() => {
-    let r: ResolveResult
+    let pes: PendingEntry[]
     if (initial) {
       track(entry.signal)
-      r = entry.init
+      pes = entry.pending
       initial = false
     } else {
       if (nodes.length === 0 || nodes[0].parentNode === null) {
         return
       }
-      r = resolve(entry.signal(), true)
-      nodes = patch(nodes, r.nodes)
+      const result = resolve(entry.signal(), true)
+      nodes = patch(nodes, result.nodes)
+      pes = result.pending
     }
 
-    for (const pending of r.pending) {
-      active(pending, nodes.slice(pending.start, pending.start + pending.count))
+    for (const pe of pes) {
+      active(pe, nodes.slice(pe.start, pe.start + pe.count))
     }
   })
 }
@@ -410,10 +411,7 @@ function resolve(renderable: Renderable, hold = false): ResolveResult {
       const offset = nodes.length
       nodes.push(...r.nodes)
       for (const p of r.pending) {
-        pending.push({
-          ...p,
-          start: p.start + offset,
-        })
+        pending.push({ ...p, start: p.start + offset })
       }
     }
 
@@ -429,7 +427,7 @@ function resolve(renderable: Renderable, hold = false): ResolveResult {
       pending: [
         {
           count: r.nodes.length,
-          init: r,
+          pending: r.pending,
           signal: renderable,
           start: 0,
         },
