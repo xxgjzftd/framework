@@ -1,4 +1,4 @@
-import {
+﻿import {
   createComputed,
   createObserver,
   createScope,
@@ -47,7 +47,7 @@ interface PendingEntry {
 interface ResolveResult {
   nodes: VNode[]
   /**
-   * 待建立 effect 的 signal 边界项及其在 nodes 中的位置范围。
+   * 待建立 effect 的 signal 边界信息。
    */
   pending: PendingEntry[]
 }
@@ -56,8 +56,8 @@ interface ResolveResult {
 type VNode = Node | null | string
 
 /**
- * 响应式设置元素 HTML 属性。
- * false/null/undefined 移除属性，true 设置空字符串。
+ * 设置/移除 HTML 属性，支持 signal 值。
+ * false/null/undefined 表示移除，true 表示设置为空字符串。
  */
 export function attr(
   el: Element,
@@ -74,8 +74,8 @@ export function attr(
 }
 
 /**
- * 条件渲染。根据条件返回对应分支 Renderable。
- * 若 condition 为信号，自动创建计算属性追踪变化。
+ * 条件渲染辅助函数。
+ * condition 为 signal 时返回 computed renderable。
  */
 export function cond(
   condition: MaybeSignal<boolean>,
@@ -91,12 +91,12 @@ export function cond(
 }
 
 /**
- * 将 Renderable 插入到指定父节点和锚点位置
- * 对于信号，创建初始节点并设置响应式更新
+ * 将 renderable 挂载到 parent 的 anchor 前。
+ * 对于 signal 会建立响应式更新。
  */
-export function insert(
-  renderable: Renderable,
+export function mount(
   parent: ParentNode,
+  renderable: Renderable,
   anchor: Node | null = null,
 ): VoidFunction {
   const scope = createScope(true)
@@ -120,7 +120,7 @@ export function insert(
 }
 
 /**
- * 注册事件监听器，并在所属响应式作用域销毁时自动移除。
+ * 注册事件监听，并在作用域销毁时自动清理。
  */
 export function on<K extends keyof HTMLElementEventMap>(
   el: HTMLElement,
@@ -134,8 +134,7 @@ export function on<K extends keyof HTMLElementEventMap>(
 }
 
 /**
- * 响应式设置元素 DOM 属性。
- * 类似 insert 统一处理静态值和信号。
+ * 设置 DOM 属性，支持 signal 值。
  */
 export function prop<E extends Element, K extends keyof E>(
   el: E,
@@ -152,10 +151,9 @@ export function prop<E extends Element, K extends keyof E>(
 }
 
 /**
- * 列表渲染。将数组映射为 DOM 节点，支持响应式更新。
- *
- * StoreNode 版本：基于索引缓存，利用 Store 细粒度响应式自动更新属性变化。
- * 普通 Signal 版本：基于 key 缓存，支持高效增删和重排。
+ * 列表渲染辅助函数，包含两条优化路径：
+ * - StoreNode 列表：基于索引稳定复用 entry
+ * - 普通信号列表：基于 key 缓存复用
  */
 export function repeat<T>(
   list: StoreNode<T[]>,
@@ -183,7 +181,7 @@ export function repeat<T>(
   // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
   type Entry = { dispose: VoidFunction; node: Node }
 
-  // StoreNode：基于索引缓存，依赖 Store 路径自动响应属性变化
+  // StoreNode 路径：按索引缓存，依赖 store 细粒度更新。
   if (isStoreNode(list)) {
     const storeList = list as unknown as StoreNode<T[]>
     const entries: Entry[] = []
@@ -227,7 +225,7 @@ export function repeat<T>(
     })
   }
 
-  // 普通 Signal：基于 key 缓存，支持增删和重排
+  // 普通信号路径：按 key 缓存，支持增删和重排。
   const cache = new Map<PropertyKey, Entry>()
 
   onDispose(() => {
@@ -315,7 +313,7 @@ function applyAttr(
 }
 
 /**
- * 将旧节点列表 patch 为新虚拟节点列表
+ * 将旧节点列表 patch 为新虚拟节点列表。
  */
 function patch(old: Node[], nu: VNode[]): Node[] {
   if (old.length === 0) throw new Error('old is empty')
@@ -325,25 +323,25 @@ function patch(old: Node[], nu: VNode[]): Node[] {
   const rest = new Set(old)
   const nodes: Node[] = []
 
-  // 阶段1：构建结果列表，最大化复用
+  // 阶段 1：构建结果列表，尽量复用旧节点。
   for (let i = 0; i < nu.length; i++) {
     const n = nu[i]
 
-    // 真实节点且存在于旧列表中，直接复用
+    // 新值本身是旧列表中的真实节点，直接复用。
     if (n instanceof Node && rest.has(n)) {
       nodes.push(n)
       rest.delete(n)
       continue
     }
 
-    // 优先同位置匹配
+    // 优先尝试同位置复用。
     if (i < old.length && rest.has(old[i]) && reuse(old[i], n)) {
       nodes.push(old[i])
       rest.delete(old[i])
       continue
     }
 
-    // 从剩余池中查找可复用节点
+    // 回退：在剩余节点池中查找可复用节点。
     let hit = false
     for (const r of rest) {
       if (reuse(r, n)) {
@@ -354,18 +352,18 @@ function patch(old: Node[], nu: VNode[]): Node[] {
       }
     }
 
-    // 无法复用，实体化新节点
+    // 无法复用时创建新节点。
     if (!hit) {
       nodes.push(real(n))
     }
   }
 
-  // 阶段2：移除未使用节点
+  // 阶段 2：移除未被复用的旧节点。
   for (const node of rest) {
     parent.removeChild(node)
   }
 
-  // 阶段3：调整位置，倒序遍历以最小化移动
+  // 阶段 3：按目标顺序重排节点。
   let tail: Node | null = old[old.length - 1].nextSibling
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]
@@ -386,8 +384,8 @@ function real(v: VNode): Node {
 }
 
 /**
- * 解析 Renderable 为 VNode[] 并收集待处理信号
- * 纯函数，不创建 DOM 节点，仅产出轻量描述
+ * 将 renderable 解析为虚拟节点与待激活 signal 边界。
+ * 纯函数，不在这里分配 DOM。
  */
 function resolve(renderable: Renderable, hold = false): ResolveResult {
   if (renderable == null || typeof renderable === 'boolean') {
@@ -420,7 +418,7 @@ function resolve(renderable: Renderable, hold = false): ResolveResult {
   }
 
   if (isSignal(renderable)) {
-    // 使用 peek 获取当前值而不创建依赖
+    // 使用 peek 读取当前值，避免在 resolve 期间建立依赖。
     const r = resolve(peek(renderable), true)
     return {
       nodes: r.nodes,
@@ -439,12 +437,10 @@ function resolve(renderable: Renderable, hold = false): ResolveResult {
   return { nodes: hold ? [null] : [], pending: [] }
 }
 
-/** 判断旧节点能否复用为新虚拟节点 */
+/** 判断旧节点是否可复用为新虚拟节点。 */
 function reuse(old: Node, nu: VNode): boolean {
-  // 注释占位符复用
   if (nu === null && old.nodeType === Node.COMMENT_NODE) return true
 
-  // 文本节点复用并更新内容
   if (typeof nu === 'string' && old.nodeType === Node.TEXT_NODE) {
     if (old.textContent !== nu) old.textContent = nu
     return true

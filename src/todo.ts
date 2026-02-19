@@ -1,7 +1,7 @@
 import { createStore, type StoreNode } from './reactive'
 import {
   cond,
-  insert,
+  mount,
   type MaybeSignal,
   on,
   type ParentProps,
@@ -23,10 +23,11 @@ export function TodoApp() {
   const todos = createStore<Todo[]>([])
 
   // 列表渲染：store-aware repeat，renderFn 接收 StoreNode<Todo>
-  insert(TodoList({ todos }), el)
+  mount(el, TodoList({ todos }))
 
   // 添加按钮
-  insert(
+  mount(
+    el,
     Button({
       children: 'Add Todo',
       onClick: () => {
@@ -36,7 +37,6 @@ export function TodoApp() {
         ])
       },
     }),
-    el,
   )
 
   return el
@@ -45,7 +45,7 @@ export function TodoApp() {
 function Button(props: ParentProps<{ onClick?: VoidFunction }>) {
   const el = document.createElement('button')
 
-  insert(props.children, el)
+  mount(el, props.children)
   if (props.onClick) {
     el.addEventListener('click', props.onClick)
   }
@@ -71,12 +71,12 @@ function TodoItem(props: {
   prop(checkbox, 'type', 'checkbox')
   prop(checkbox, 'checked', props.completed)
   if (props.onToggle) on(checkbox, 'change', props.onToggle)
-  insert(checkbox, li)
+  mount(li, checkbox)
 
   // 条件渲染：已完成显示删除线
   const span = document.createElement('span')
-  insert(props.text, span)
-  insert(cond(props.completed, strikethrough(span), span), li)
+  mount(span, props.text)
+  mount(li, cond(props.completed, strikethrough(span), span))
 
   return li
 }
@@ -84,7 +84,8 @@ function TodoItem(props: {
 function TodoList(props: { todos: StoreNode<Todo[]> }) {
   const el = document.createElement('ul')
 
-  insert(
+  mount(
+    el,
     repeat(
       props.todos,
       (todo) =>
@@ -97,7 +98,6 @@ function TodoList(props: { todos: StoreNode<Todo[]> }) {
         }),
       (item) => item.id,
     ),
-    el,
   )
 
   return el

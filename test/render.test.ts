@@ -11,7 +11,7 @@ import {
 import {
   attr,
   cond,
-  insert,
+  mount,
   on,
   prop,
   type Renderable,
@@ -33,23 +33,23 @@ function collect(parent: ParentNode): string[] {
   return result
 }
 
-describe('insert', () => {
+describe('mount-core', () => {
   describe('静态值', () => {
     test('插入字符串', () => {
       const parent = document.createElement('div')
-      insert('hello', parent)
+      mount(parent, 'hello')
       expect(parent.textContent).toBe('hello')
     })
 
     test('插入数字', () => {
       const parent = document.createElement('div')
-      insert(42, parent)
+      mount(parent, 42)
       expect(parent.textContent).toBe('42')
     })
 
     test('插入数字 0', () => {
       const parent = document.createElement('div')
-      insert(0, parent)
+      mount(parent, 0)
       expect(parent.textContent).toBe('0')
     })
 
@@ -57,45 +57,45 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const span = document.createElement('span')
       span.textContent = 'test'
-      insert(span, parent)
+      mount(parent, span)
       expect(parent.firstChild).toBe(span)
     })
 
     test('null 不产生节点', () => {
       const parent = document.createElement('div')
-      insert(null, parent)
+      mount(parent, null)
       expect(parent.childNodes.length).toBe(0)
     })
 
     test('undefined 不产生节点', () => {
       const parent = document.createElement('div')
-      insert(undefined, parent)
+      mount(parent, undefined)
       expect(parent.childNodes.length).toBe(0)
     })
 
     test('boolean 不产生节点', () => {
       const parent = document.createElement('div')
-      insert(true, parent)
-      insert(false, parent)
+      mount(parent, true)
+      mount(parent, false)
       expect(parent.childNodes.length).toBe(0)
     })
 
     test('插入数组', () => {
       const parent = document.createElement('div')
-      insert(['a', 'b', 'c'], parent)
+      mount(parent, ['a', 'b', 'c'])
       expect(collect(parent)).toEqual(['a', 'b', 'c'])
     })
 
     test('插入嵌套数组', () => {
       const parent = document.createElement('div')
-      insert(['a', ['b', 'c'], 'd'], parent)
+      mount(parent, ['a', ['b', 'c'], 'd'])
       expect(collect(parent)).toEqual(['a', 'b', 'c', 'd'])
     })
 
     test('数组中混合类型', () => {
       const parent = document.createElement('div')
       const span = document.createElement('span')
-      insert(['text', 42, span, null, true], parent)
+      mount(parent, ['text', 42, span, null, true])
       expect(parent.childNodes.length).toBe(3)
       expect(parent.childNodes[0].textContent).toBe('text')
       expect(parent.childNodes[1].textContent).toBe('42')
@@ -108,7 +108,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const anchor = document.createComment('anchor')
       parent.appendChild(anchor)
-      insert('before', parent, anchor)
+      mount(parent, 'before', anchor)
       expect(collect(parent)).toEqual(['before', '<!--anchor>'])
     })
 
@@ -116,7 +116,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const anchor = document.createComment('anchor')
       parent.appendChild(anchor)
-      insert(['a', 'b'], parent, anchor)
+      mount(parent, ['a', 'b'], anchor)
       expect(collect(parent)).toEqual(['a', 'b', '<!--anchor>'])
     })
   })
@@ -125,14 +125,14 @@ describe('insert', () => {
     test('插入基础信号', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.textContent).toBe('hello')
     })
 
     test('信号更新时 DOM 同步变化', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.textContent).toBe('hello')
 
       store('world')
@@ -142,7 +142,7 @@ describe('insert', () => {
     test('信号从有值变为空值', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>('hello')
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.textContent).toBe('hello')
 
       store(null)
@@ -153,7 +153,7 @@ describe('insert', () => {
     test('初始值为 null 的信号产生注释占位符', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>(null)
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.childNodes.length).toBe(1)
       expect(parent.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
     })
@@ -161,7 +161,7 @@ describe('insert', () => {
     test('初始 null 信号更新为字符串', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>(null)
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.firstChild?.nodeType).toBe(Node.COMMENT_NODE)
 
       store('visible')
@@ -171,7 +171,7 @@ describe('insert', () => {
     test('信号多次更新', () => {
       const parent = document.createElement('div')
       const store = createStore('a')
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.textContent).toBe('a')
 
       store('b')
@@ -184,7 +184,7 @@ describe('insert', () => {
     test('信号返回数组', () => {
       const parent = document.createElement('div')
       const store = createStore<string[]>(['a', 'b'])
-      insert(store, parent)
+      mount(parent, store)
       expect(collect(parent)).toEqual(['a', 'b'])
 
       store(['c', 'd', 'e'])
@@ -194,7 +194,7 @@ describe('insert', () => {
     test('信号在数组中', () => {
       const parent = document.createElement('div')
       const store = createStore('dynamic')
-      insert(['static', store], parent)
+      mount(parent, ['static', store])
       expect(collect(parent)).toEqual(['static', 'dynamic'])
 
       store('updated')
@@ -206,7 +206,7 @@ describe('insert', () => {
     test('文本更新时复用节点', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
-      insert(store, parent)
+      mount(parent, store)
       const node = parent.firstChild
       expect(node?.nodeType).toBe(Node.TEXT_NODE)
 
@@ -219,7 +219,7 @@ describe('insert', () => {
     test('数字与字符串间切换复用文本节点', () => {
       const parent = document.createElement('div')
       const store = createStore<number | string>(42)
-      insert(store, parent)
+      mount(parent, store)
       const node = parent.firstChild
 
       store('text')
@@ -232,7 +232,7 @@ describe('insert', () => {
     test('null 之间切换复用注释节点', () => {
       const parent = document.createElement('div')
       const store = createStore<null | string>(null)
-      insert(store, parent)
+      mount(parent, store)
       const comment = parent.firstChild
       expect(comment?.nodeType).toBe(Node.COMMENT_NODE)
 
@@ -250,7 +250,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const store = createStore('hello')
       const computed = createComputed(() => `[${store()}]`)
-      insert(computed, parent)
+      mount(parent, computed)
       expect(parent.textContent).toBe('[hello]')
 
       store('world')
@@ -263,7 +263,7 @@ describe('insert', () => {
       const computed = createComputed<Renderable>(() =>
         store() ? ['yes'] : ['no'],
       )
-      insert(computed, parent)
+      mount(parent, computed)
       expect(parent.textContent).toBe('yes')
 
       store(false)
@@ -284,7 +284,7 @@ describe('insert', () => {
         }
       })
 
-      insert(computed, parent)
+      mount(parent, computed)
       expect(parent.textContent).toBe('name: Alice')
 
       name('Bob')
@@ -304,7 +304,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const a = createStore('A')
       const b = createStore('B')
-      insert([a, '-', b], parent)
+      mount(parent, [a, '-', b])
       expect(parent.textContent).toBe('A-B')
 
       a('X')
@@ -327,7 +327,7 @@ describe('insert', () => {
         }
       })
 
-      insert(computed, parent)
+      mount(parent, computed)
       expect(parent.textContent).toBe('name: Alice')
 
       // 内层信号更新
@@ -346,7 +346,7 @@ describe('insert', () => {
     test('信号值从数组变为单值', () => {
       const parent = document.createElement('div')
       const store = createStore<string | string[]>(['a', 'b', 'c'])
-      insert(store, parent)
+      mount(parent, store)
       expect(collect(parent)).toEqual(['a', 'b', 'c'])
 
       store('only')
@@ -356,7 +356,7 @@ describe('insert', () => {
     test('信号值从单值变为数组', () => {
       const parent = document.createElement('div')
       const store = createStore<string | string[]>('only')
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.textContent).toBe('only')
 
       store(['a', 'b', 'c'])
@@ -369,7 +369,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const span = document.createElement('span')
       const store = createStore<(Node | string)[]>([span, 'text'])
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.firstChild).toBe(span)
 
       // span 引用不变，只更新文本
@@ -383,7 +383,7 @@ describe('insert', () => {
       const a = document.createElement('a')
       const b = document.createElement('b')
       const store = createStore<Node[]>([a, b])
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.childNodes[0]).toBe(a)
       expect(parent.childNodes[1]).toBe(b)
 
@@ -401,7 +401,7 @@ describe('insert', () => {
       const computed = createComputed<Renderable>(
         () => `${String(store.x())},${String(store.y())}`,
       )
-      insert(computed, parent)
+      mount(parent, computed)
       expect(parent.textContent).toBe('1,2')
 
       batch(() => {
@@ -415,19 +415,19 @@ describe('insert', () => {
   describe('边界情况', () => {
     test('空数组不产生节点', () => {
       const parent = document.createElement('div')
-      insert([], parent)
+      mount(parent, [])
       expect(parent.childNodes.length).toBe(0)
     })
 
     test('深层嵌套空值数组', () => {
       const parent = document.createElement('div')
-      insert([null, [undefined, [true, false]], null], parent)
+      mount(parent, [null, [undefined, [true, false]], null])
       expect(parent.childNodes.length).toBe(0)
     })
 
     test('空字符串产生文本节点', () => {
       const parent = document.createElement('div')
-      insert('', parent)
+      mount(parent, '')
       expect(parent.childNodes.length).toBe(1)
       expect(parent.firstChild?.textContent).toBe('')
     })
@@ -436,18 +436,18 @@ describe('insert', () => {
       const parent = document.createElement('div')
       parent.appendChild(document.createTextNode('existing'))
       const store = createStore('new')
-      insert(store, parent)
+      mount(parent, store)
       expect(parent.childNodes.length).toBe(2)
       expect(parent.childNodes[0].textContent).toBe('existing')
       expect(parent.childNodes[1].textContent).toBe('new')
     })
 
-    test('多次 insert 到同一父节点', () => {
+    test('多次 mount 到同一父节点', () => {
       const parent = document.createElement('div')
       const a = createStore('A')
       const b = createStore('B')
-      insert(a, parent)
-      insert(b, parent)
+      mount(parent, a)
+      mount(parent, b)
       expect(parent.textContent).toBe('AB')
 
       a('X')
@@ -465,7 +465,7 @@ describe('insert', () => {
       const inner = createStore('A')
       const branch = createComputed<Renderable>(() => (show() ? inner : null))
 
-      insert(branch, parent)
+      mount(parent, branch)
       expect(parent.textContent).toBe('A')
 
       show(false)
@@ -480,7 +480,7 @@ describe('insert', () => {
       const parent = document.createElement('div')
       const source = createStore('A')
 
-      insert(source, parent)
+      mount(parent, source)
       const node = parent.firstChild
       expect(node).not.toBeNull()
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -490,6 +490,58 @@ describe('insert', () => {
         source('B')
       }).not.toThrow()
     })
+  })
+})
+
+describe('mount', () => {
+  test('参数顺序为 parent, renderable, anchor', () => {
+    const parent = document.createElement('div')
+    const anchor = document.createComment('anchor')
+    parent.appendChild(anchor)
+
+    mount(parent, 'hello', anchor)
+
+    expect(parent.textContent).toBe('hello')
+    expect(parent.lastChild).toBe(anchor)
+  })
+
+  test('unmount 应移除已挂载节点并停止后续更新', () => {
+    const parent = document.createElement('div')
+    const source = createStore('A')
+
+    const unmount = mount(parent, source)
+    expect(parent.textContent).toBe('A')
+
+    source('B')
+    expect(parent.textContent).toBe('B')
+
+    unmount()
+    expect(parent.childNodes.length).toBe(0)
+
+    expect(() => {
+      source('C')
+    }).not.toThrow()
+    expect(parent.childNodes.length).toBe(0)
+  })
+
+  test('在作用域内 mount 时，父作用域 dispose 应自动 unmount', () => {
+    const parent = document.createElement('div')
+    const source = createStore('A')
+    const scope = createScope(true)
+
+    runWithScope(scope, () => {
+      mount(parent, source)
+    })
+
+    expect(parent.textContent).toBe('A')
+
+    dispose(scope)
+    expect(parent.childNodes.length).toBe(0)
+
+    expect(() => {
+      source('B')
+    }).not.toThrow()
+    expect(parent.childNodes.length).toBe(0)
   })
 })
 
@@ -548,26 +600,26 @@ describe('attr', () => {
 describe('cond', () => {
   test('静态 true 返回 whenTrue', () => {
     const parent = document.createElement('div')
-    insert(cond(true, 'yes', 'no'), parent)
+    mount(parent, cond(true, 'yes', 'no'))
     expect(parent.textContent).toBe('yes')
   })
 
   test('静态 false 返回 whenFalse', () => {
     const parent = document.createElement('div')
-    insert(cond(false, 'yes', 'no'), parent)
+    mount(parent, cond(false, 'yes', 'no'))
     expect(parent.textContent).toBe('no')
   })
 
   test('静态 false 无 whenFalse 时不渲染', () => {
     const parent = document.createElement('div')
-    insert(cond(false, 'yes'), parent)
+    mount(parent, cond(false, 'yes'))
     expect(parent.childNodes.length).toBe(0)
   })
 
   test('响应式切换分支', () => {
     const parent = document.createElement('div')
     const flag = createStore(true)
-    insert(cond(flag, 'yes', 'no'), parent)
+    mount(parent, cond(flag, 'yes', 'no'))
     expect(parent.textContent).toBe('yes')
 
     flag(false)
@@ -581,7 +633,7 @@ describe('cond', () => {
     const parent = document.createElement('div')
     const flag = createStore(true)
     const name = createStore('Alice')
-    insert(cond(flag, name, 'hidden'), parent)
+    mount(parent, cond(flag, name, 'hidden'))
     expect(parent.textContent).toBe('Alice')
 
     name('Bob')
@@ -658,14 +710,11 @@ describe('repeat', () => {
   describe('静态列表', () => {
     test('渲染静态数组', () => {
       const parent = document.createElement('ul')
-      insert(
-        repeat(['a', 'b', 'c'], (item) => {
+      mount(parent, repeat(['a', 'b', 'c'], (item) => {
           const li = document.createElement('li')
           li.textContent = item
           return li
-        }),
-        parent,
-      )
+        }))
       expect(parent.children.length).toBe(3)
       expect(parent.textContent).toBe('abc')
     })
@@ -679,18 +728,15 @@ describe('repeat', () => {
         { id: 2, text: 'B' },
       ])
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           todos,
           (todo) => {
             const li = document.createElement('li')
-            insert(todo.text, li)
+            mount(li, todo.text)
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       expect(parent.children.length).toBe(2)
       expect(parent.textContent).toBe('AB')
@@ -700,18 +746,15 @@ describe('repeat', () => {
       const parent = document.createElement('ul')
       const todos = createStore([{ id: 1, text: 'A' }])
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           todos,
           (todo) => {
             const li = document.createElement('li')
-            insert(todo.text, li)
+            mount(li, todo.text)
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       expect(parent.children.length).toBe(1)
 
@@ -727,18 +770,15 @@ describe('repeat', () => {
         { id: 2, text: 'B' },
       ])
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           todos,
           (todo) => {
             const li = document.createElement('li')
-            insert(todo.text, li)
+            mount(li, todo.text)
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       expect(parent.children.length).toBe(2)
 
@@ -754,18 +794,15 @@ describe('repeat', () => {
         { id: 2, text: 'B' },
       ])
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           todos,
           (todo) => {
             const li = document.createElement('li')
-            insert(todo.text, li)
+            mount(li, todo.text)
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       // 通过 store 细粒度更新，不触发列表重建
       todos[0].text('X')
@@ -776,18 +813,15 @@ describe('repeat', () => {
       const parent = document.createElement('ul')
       const todos = createStore([{ id: 1, text: 'A' }])
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           todos,
           (todo) => {
             const li = document.createElement('li')
-            insert(todo.text, li)
+            mount(li, todo.text)
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       const firstLi = parent.children[0]
 
@@ -807,8 +841,7 @@ describe('repeat', () => {
       ])
       const items = createComputed(() => source())
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           items,
           (item) => {
             const li = document.createElement('li')
@@ -816,9 +849,7 @@ describe('repeat', () => {
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       expect(parent.children.length).toBe(2)
       expect(parent.textContent).toBe('AB')
@@ -829,8 +860,7 @@ describe('repeat', () => {
       const source = createStore([{ id: 1, text: 'A' }])
       const items = createComputed(() => source())
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           items,
           (item) => {
             const li = document.createElement('li')
@@ -838,9 +868,7 @@ describe('repeat', () => {
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       const firstLi = parent.children[0]
 
@@ -860,8 +888,7 @@ describe('repeat', () => {
       ])
       const items = createComputed(() => source())
 
-      insert(
-        repeat(
+      mount(parent, repeat(
           items,
           (item) => {
             const li = document.createElement('li')
@@ -869,9 +896,7 @@ describe('repeat', () => {
             return li
           },
           (item) => item.id,
-        ),
-        parent,
-      )
+        ))
 
       const secondLi = parent.children[1]
 
