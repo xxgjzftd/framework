@@ -8,6 +8,7 @@ import {
   onDispose,
   peek,
   runWithScope,
+  track,
   type Signal,
   type StoreNode,
 } from './reactive'
@@ -39,14 +40,20 @@ export type WithSignal<T> = {
 interface ResolveResult {
   nodes: VNode[]
   /**
-   * 待建立 effect 的 signal 及其在 nodes 中的位置范围
-   * [signal, startIndex, count]，count 一定大于 0
+   * 待建立 effect 的 signal 边界项及其在 nodes 中的位置范围。
    */
-  pending: [Signal<Renderable>, number, number][]
+  pending: PendingEntry[]
 }
 
 /** 虚拟节点：null 延迟创建注释占位符，string 延迟创建文本节点 */
 type VNode = Node | null | string
+
+interface PendingEntry {
+  count: number
+  init: ResolveResult
+  signal: Signal<Renderable>
+  start: number
+}
 
 /**
  * 响应式设置元素 HTML 属性。
@@ -91,17 +98,24 @@ export function insert(
   renderable: Renderable,
   parent: ParentNode,
   anchor: Node | null = null,
-) {
-  const r = resolve(renderable)
-  const nodes: Node[] = []
-  for (const v of r.nodes) {
-    const node = real(v)
-    nodes.push(node)
-    parent.insertBefore(node, anchor)
-  }
+): VoidFunction {
+  const scope = createScope(true)
+  runWithScope(scope, () => {
+    const r = resolve(renderable)
+    const nodes: Node[] = []
+    for (const v of r.nodes) {
+      const node = real(v)
+      nodes.push(node)
+      parent.insertBefore(node, anchor)
+    }
 
-  for (const [signal, start, count] of r.pending) {
-    active(signal, nodes.slice(start, start + count))
+    for (const pending of r.pending) {
+      active(pending, nodes.slice(pending.start, pending.start + pending.count))
+    }
+  })
+
+  return () => {
+    dispose(scope)
   }
 }
 
@@ -263,19 +277,24 @@ export function repeat<T>(
   })
 }
 
-function active(signal: Signal<Renderable>, nodes: Node[]) {
+function active(entry: PendingEntry, nodes: Node[]) {
   let initial = true
   createObserver(() => {
-    const value = signal()
+    let r: ResolveResult
     if (initial) {
+      track(entry.signal)
+      r = entry.init
       initial = false
     } else {
-      const r = resolve(value, true)
-      nodes = patch(nodes, r.nodes)
-
-      for (const [signal, start, count] of r.pending) {
-        active(signal, nodes.slice(start, start + count))
+      if (nodes.length === 0 || nodes[0].parentNode === null) {
+        return
       }
+      r = resolve(entry.signal(), true)
+      nodes = patch(nodes, r.nodes)
+    }
+
+    for (const pending of r.pending) {
+      active(pending, nodes.slice(pending.start, pending.start + pending.count))
     }
   })
 }
@@ -384,14 +403,17 @@ function resolve(renderable: Renderable, hold = false): ResolveResult {
 
   if (Array.isArray(renderable)) {
     const nodes: VNode[] = []
-    const pending: [Signal<Renderable>, number, number][] = []
+    const pending: PendingEntry[] = []
 
     for (const item of renderable) {
       const r = resolve(item)
       const offset = nodes.length
       nodes.push(...r.nodes)
-      for (const [s, start, count] of r.pending) {
-        pending.push([s, start + offset, count])
+      for (const p of r.pending) {
+        pending.push({
+          ...p,
+          start: p.start + offset,
+        })
       }
     }
 
@@ -401,13 +423,17 @@ function resolve(renderable: Renderable, hold = false): ResolveResult {
 
   if (isSignal(renderable)) {
     // 使用 peek 获取当前值而不创建依赖
-    const r = resolve(
-      peek(renderable),
-      true,
-    )
+    const r = resolve(peek(renderable), true)
     return {
       nodes: r.nodes,
-      pending: [...r.pending, [renderable, 0, r.nodes.length]],
+      pending: [
+        {
+          count: r.nodes.length,
+          init: r,
+          signal: renderable,
+          start: 0,
+        },
+      ],
     }
   }
 

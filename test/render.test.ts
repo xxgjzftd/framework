@@ -457,6 +457,39 @@ describe('insert', () => {
       expect(parent.textContent).toBe('XY')
     })
   })
+
+  describe('回归用例', () => {
+    test('在分支切换后，旧分支内层 signal 更新不应抛错', () => {
+      const parent = document.createElement('div')
+      const show = createStore(true)
+      const inner = createStore('A')
+      const branch = createComputed<Renderable>(() => (show() ? inner : null))
+
+      insert(branch, parent)
+      expect(parent.textContent).toBe('A')
+
+      show(false)
+      expect(parent.childNodes.length).toBe(1)
+
+      expect(() => {
+        inner('B')
+      }).not.toThrow()
+    })
+
+    test('在节点被外部移除后，后续更新不应抛错', () => {
+      const parent = document.createElement('div')
+      const source = createStore('A')
+
+      insert(source, parent)
+      const node = parent.firstChild
+      expect(node).not.toBeNull()
+      parent.removeChild(node!)
+
+      expect(() => {
+        source('B')
+      }).not.toThrow()
+    })
+  })
 })
 
 describe('attr', () => {
