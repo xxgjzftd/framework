@@ -99,19 +99,42 @@ export function mount(
   renderable: Renderable,
   anchor: Node | null = null,
 ): VoidFunction {
-  const scope = createScope(true)
+  if (anchor !== null && anchor.parentNode !== parent) {
+    throw new Error('anchor is not a child of parent')
+  }
+
+  const scope = createScope()
   runWithScope(scope, () => {
     const r = resolve(renderable)
     const nodes: Node[] = []
+    const mounted = new Set<Node>()
     for (const v of r.nodes) {
       const node = real(v)
       nodes.push(node)
+      mounted.add(node)
       parent.insertBefore(node, anchor)
     }
 
-    for (const pe of r.pending) {
-      active(pe, nodes.slice(pe.start, pe.start + pe.count))
+    const onNodesChange = (prev: Node[], next: Node[]) => {
+      const nextSet = new Set(next)
+      for (const node of prev) {
+        if (!nextSet.has(node)) mounted.delete(node)
+      }
+      for (const node of next) mounted.add(node)
     }
+
+    for (const pe of r.pending) {
+      active(pe, nodes.slice(pe.start, pe.start + pe.count), onNodesChange)
+    }
+
+    onDispose(() => {
+      for (const node of mounted) {
+        if (node.parentNode === parent) {
+          parent.removeChild(node)
+        }
+      }
+      mounted.clear()
+    })
   })
 
   return () => {
@@ -275,7 +298,11 @@ export function repeat<T>(
   })
 }
 
-function active(entry: PendingEntry, nodes: Node[]) {
+function active(
+  entry: PendingEntry,
+  nodes: Node[],
+  onNodesChange?: (prev: Node[], next: Node[]) => void,
+) {
   let initial = true
   createObserver(() => {
     let pes: PendingEntry[]
@@ -287,13 +314,15 @@ function active(entry: PendingEntry, nodes: Node[]) {
       if (nodes.length === 0 || nodes[0].parentNode === null) {
         return
       }
+      const prev = nodes
       const result = resolve(entry.signal(), true)
       nodes = patch(nodes, result.nodes)
+      onNodesChange?.(prev, nodes)
       pes = result.pending
     }
 
     for (const pe of pes) {
-      active(pe, nodes.slice(pe.start, pe.start + pe.count))
+      active(pe, nodes.slice(pe.start, pe.start + pe.count), onNodesChange)
     }
   })
 }
@@ -319,6 +348,7 @@ function patch(old: Node[], nu: VNode[]): Node[] {
   if (old.length === 0) throw new Error('old is empty')
   const parent = old[0].parentNode
   if (!parent) throw new Error('parent is null')
+  const boundary = old[old.length - 1].nextSibling
 
   const rest = new Set(old)
   const nodes: Node[] = []
@@ -364,7 +394,7 @@ function patch(old: Node[], nu: VNode[]): Node[] {
   }
 
   // 阶段 3：按目标顺序重排节点。
-  let tail: Node | null = old[old.length - 1].nextSibling
+  let tail: Node | null = boundary
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]
     if (node.parentNode !== parent || node.nextSibling !== tail) {

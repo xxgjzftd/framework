@@ -119,6 +119,22 @@ describe('mount-core', () => {
       mount(parent, ['a', 'b'], anchor)
       expect(collect(parent)).toEqual(['a', 'b', '<!--anchor>'])
     })
+
+    test('signal update should stay before anchor', () => {
+      const parent = document.createElement('div')
+      const anchor = document.createComment('anchor')
+      parent.appendChild(anchor)
+
+      const source = createStore<Renderable>('A')
+      mount(parent, source, anchor)
+
+      const span = document.createElement('span')
+      span.textContent = 'X'
+      source(span)
+
+      expect(parent.childNodes[0]).toBe(span)
+      expect(parent.childNodes[1]).toBe(anchor)
+    })
   })
 
   describe('信号', () => {
@@ -490,6 +506,21 @@ describe('mount-core', () => {
         source('B')
       }).not.toThrow()
     })
+
+    test('updating an earlier mount should not cross a later sibling mount', () => {
+      const parent = document.createElement('div')
+      const a = createStore<Renderable>('A')
+      const b = createStore<Renderable>('B')
+      mount(parent, a)
+      mount(parent, b)
+
+      const span = document.createElement('span')
+      span.textContent = 'X'
+      a(span)
+
+      expect(parent.childNodes[0]).toBe(span)
+      expect(parent.childNodes[1].textContent).toBe('B')
+    })
   })
 })
 
@@ -542,6 +573,17 @@ describe('mount', () => {
       source('B')
     }).not.toThrow()
     expect(parent.childNodes.length).toBe(0)
+  })
+
+  test('anchor must be a child of parent', () => {
+    const parent = document.createElement('div')
+    const other = document.createElement('div')
+    const anchor = document.createComment('anchor')
+    other.appendChild(anchor)
+
+    expect(() => {
+      mount(parent, 'x', anchor)
+    }).toThrow('anchor is not a child of parent')
   })
 })
 
