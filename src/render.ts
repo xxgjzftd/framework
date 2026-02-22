@@ -1,4 +1,4 @@
-﻿import {
+import {
   createComputed,
   createObserver,
   createScope,
@@ -8,9 +8,9 @@
   onDispose,
   peek,
   runWithScope,
+  track,
   type Signal,
   type StoreNode,
-  track,
 } from './reactive'
 
 export type Component<P extends object> = RenderFactory<P[]>
@@ -37,27 +37,68 @@ export type WithSignal<T> = {
   [K in keyof T]: T[K] extends Renderable ? Signal<T[K]> | T[K] : T[K]
 }
 
-interface PendingEntry {
-  count: number
-  pending: PendingEntry[]
+interface ListTree {
+  kind: 'list'
+  items: RenderTree[]
+}
+
+interface EmptyTree {
+  kind: 'empty'
+}
+
+interface NodeTree {
+  kind: 'node'
+  node: Node
+}
+
+interface SignalTree {
+  kind: 'signal'
   signal: Signal<Renderable>
-  start: number
 }
 
-interface ResolveResult {
-  nodes: VNode[]
-  /**
-   * 待建立 effect 的 signal 边界信息。
-   */
-  pending: PendingEntry[]
+interface TextTree {
+  kind: 'text'
+  text: string
 }
 
-/** 虚拟节点：null 延迟创建注释占位符，string 延迟创建文本节点 */
-type VNode = Node | null | string
+type RenderTree = ListTree | EmptyTree | NodeTree | SignalTree | TextTree
+
+interface NodeSegment {
+  kind: 'nodes'
+  nodes: Node[]
+}
+
+interface SignalSegment {
+  kind: 'signal'
+  range: RenderRange
+  signal: Signal<Renderable>
+}
+
+type Segment = NodeSegment | SignalSegment
+
+interface RenderRange {
+  tree: RenderTree
+  parent: ParentNode
+  tail: Node | null
+  nodes: Node[]
+  segments: Segment[]
+  children: RenderRange[]
+  disposers: VoidFunction[]
+  owner: RenderRange | null
+}
+
+interface RenderPlan {
+  nodes: Node[]
+  segments: Segment[]
+  children: RenderRange[]
+}
+
+const emptyTree: EmptyTree = { kind: 'empty' }
+const boundaryMessage = 'render boundary corrupted by external DOM mutation'
 
 /**
- * 设置/移除 HTML 属性，支持 signal 值。
- * false/null/undefined 表示移除，true 表示设置为空字符串。
+ * 设置或移除 HTML 属性，支持 signal 值。
+ * `false/null/undefined` 表示移除，`true` 表示设置为空字符串。
  */
 export function attr(
   el: Element,
@@ -75,7 +116,7 @@ export function attr(
 
 /**
  * 条件渲染辅助函数。
- * condition 为 signal 时返回 computed renderable。
+ * `condition` 为 signal 时返回 computed renderable。
  */
 export function cond(
   condition: MaybeSignal<boolean>,
@@ -91,8 +132,8 @@ export function cond(
 }
 
 /**
- * 将 renderable 挂载到 parent 的 anchor 前。
- * 对于 signal 会建立响应式更新。
+ * 将 renderable 挂载到 `parent` 的 `anchor` 之前。
+ * 对 signal 会建立响应式更新。
  */
 export function mount(
   parent: ParentNode,
@@ -105,35 +146,10 @@ export function mount(
 
   const scope = createScope()
   runWithScope(scope, () => {
-    const r = resolve(renderable)
-    const nodes: Node[] = []
-    const mounted = new Set<Node>()
-    for (const v of r.nodes) {
-      const node = real(v)
-      nodes.push(node)
-      mounted.add(node)
-      parent.insertBefore(node, anchor)
-    }
-
-    const onNodesChange = (prev: Node[], next: Node[]) => {
-      const nextSet = new Set(next)
-      for (const node of prev) {
-        if (!nextSet.has(node)) mounted.delete(node)
-      }
-      for (const node of next) mounted.add(node)
-    }
-
-    for (const pe of r.pending) {
-      active(pe, nodes.slice(pe.start, pe.start + pe.count), onNodesChange)
-    }
-
+    const tree = scanTree(renderable, false)
+    const root = createRange(parent, anchor, tree)
     onDispose(() => {
-      for (const node of mounted) {
-        if (node.parentNode === parent) {
-          parent.removeChild(node)
-        }
-      }
-      mounted.clear()
+      dropRange(root)
     })
   })
 
@@ -143,7 +159,7 @@ export function mount(
 }
 
 /**
- * 注册事件监听，并在作用域销毁时自动清理。
+ * 注册事件监听，并在当前作用域销毁时自动清理。
  */
 export function on<K extends keyof HTMLElementEventMap>(
   el: HTMLElement,
@@ -175,8 +191,8 @@ export function prop<E extends Element, K extends keyof E>(
 
 /**
  * 列表渲染辅助函数，包含两条优化路径：
- * - StoreNode 列表：基于索引稳定复用 entry
- * - 普通信号列表：基于 key 缓存复用
+ * - StoreNode 列表：按索引稳定复用 entry。
+ * - 普通信号列表：按 key 缓存复用，支持增删和重排。
  */
 export function repeat<T>(
   list: StoreNode<T[]>,
@@ -193,18 +209,17 @@ export function repeat<T>(
   renderFn:
     | ((item: StoreNode<T>, index: number) => Node)
     | ((item: T, index: number) => Node),
-  keyFn: (item: T, index: number) => PropertyKey = (_, i) => i,
+  keyFn: (item: T, index: number) => PropertyKey = (_, index) => index,
 ): Renderable {
   if (!isSignal(list)) {
-    return list.map((item, i) =>
-      (renderFn as (item: T, index: number) => Node)(item, i),
+    return list.map((item, index) =>
+      (renderFn as (item: T, index: number) => Node)(item, index),
     )
   }
 
-  // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
   type Entry = { dispose: VoidFunction; node: Node }
 
-  // StoreNode 路径：按索引缓存，依赖 store 细粒度更新。
+  // StoreNode 路径：按索引稳定复用 entry，依赖 store 细粒度更新。
   if (isStoreNode(list)) {
     const storeList = list as unknown as StoreNode<T[]>
     const entries: Entry[] = []
@@ -216,24 +231,24 @@ export function repeat<T>(
 
     return createComputed<Renderable>(() => {
       const items = storeList()
-      const newLen = items.length
-      const oldLen = entries.length
+      const nextLength = items.length
+      const previousLength = entries.length
 
-      for (let i = newLen; i < oldLen; i++) {
+      for (let i = nextLength; i < previousLength; i++) {
         entries[i].dispose()
       }
-      entries.length = Math.min(oldLen, newLen)
+      entries.length = Math.min(previousLength, nextLength)
 
-      for (let i = oldLen; i < newLen; i++) {
-        const idx = i
+      for (let i = previousLength; i < nextLength; i++) {
+        const index = i
         const entry = createScope(true)
         const result = runWithScope(entry, () => {
           const itemStore = (
             storeList as unknown as Record<number, StoreNode<T>>
-          )[idx]
+          )[index]
           const node = (
             renderFn as (item: StoreNode<T>, index: number) => Node
-          )(itemStore, idx)
+          )(itemStore, index)
           return {
             dispose: () => {
               dispose(entry)
@@ -244,7 +259,7 @@ export function repeat<T>(
         entries.push(result)
       }
 
-      return entries.map((e) => e.node)
+      return entries.map((entry) => entry.node)
     })
   }
 
@@ -298,35 +313,6 @@ export function repeat<T>(
   })
 }
 
-function active(
-  entry: PendingEntry,
-  nodes: Node[],
-  onNodesChange?: (prev: Node[], next: Node[]) => void,
-) {
-  let initial = true
-  createObserver(() => {
-    let pes: PendingEntry[]
-    if (initial) {
-      track(entry.signal)
-      pes = entry.pending
-      initial = false
-    } else {
-      if (nodes.length === 0 || nodes[0].parentNode === null) {
-        return
-      }
-      const prev = nodes
-      const result = resolve(entry.signal(), true)
-      nodes = patch(nodes, result.nodes)
-      onNodesChange?.(prev, nodes)
-      pes = result.pending
-    }
-
-    for (const pe of pes) {
-      active(pe, nodes.slice(pe.start, pe.start + pe.count), onNodesChange)
-    }
-  })
-}
-
 function applyAttr(
   el: Element,
   name: string,
@@ -341,140 +327,405 @@ function applyAttr(
   }
 }
 
-/**
- * 将旧节点列表 patch 为新虚拟节点列表。
- */
-function patch(old: Node[], nu: VNode[]): Node[] {
-  if (old.length === 0) throw new Error('old is empty')
-  const parent = old[0].parentNode
-  if (!parent) throw new Error('parent is null')
-  const boundary = old[old.length - 1].nextSibling
+function isDev(): boolean {
+  return (globalThis as { __DEV__?: boolean }).__DEV__ === true
+}
 
+/**
+ * 将旧节点列表 patch 为新节点列表。
+ */
+function patch(
+  old: Node[],
+  nextNodes: Node[],
+  parent: ParentNode,
+  tail: Node | null,
+): Node[] {
   const rest = new Set(old)
   const nodes: Node[] = []
 
-  // 阶段 1：构建结果列表，尽量复用旧节点。
-  for (let i = 0; i < nu.length; i++) {
-    const n = nu[i]
+  for (let i = 0; i < nextNodes.length; i++) {
+    const nextNode = nextNodes[i]
 
-    // 新值本身是旧列表中的真实节点，直接复用。
-    if (n instanceof Node && rest.has(n)) {
-      nodes.push(n)
-      rest.delete(n)
+    if (rest.has(nextNode)) {
+      nodes.push(nextNode)
+      rest.delete(nextNode)
       continue
     }
 
-    // 优先尝试同位置复用。
-    if (i < old.length && rest.has(old[i]) && reuse(old[i], n)) {
+    if (i < old.length && rest.has(old[i]) && reuse(old[i], nextNode)) {
       nodes.push(old[i])
       rest.delete(old[i])
       continue
     }
 
-    // 回退：在剩余节点池中查找可复用节点。
     let hit = false
-    for (const r of rest) {
-      if (reuse(r, n)) {
-        nodes.push(r)
-        rest.delete(r)
+    for (const node of rest) {
+      if (reuse(node, nextNode)) {
+        nodes.push(node)
+        rest.delete(node)
         hit = true
         break
       }
     }
 
-    // 无法复用时创建新节点。
     if (!hit) {
-      nodes.push(real(n))
+      nodes.push(nextNode)
     }
   }
 
-  // 阶段 2：移除未被复用的旧节点。
   for (const node of rest) {
-    parent.removeChild(node)
+    if (node.parentNode === parent) {
+      parent.removeChild(node)
+    }
   }
 
-  // 阶段 3：按目标顺序重排节点。
-  let tail: Node | null = boundary
+  let cursor: Node | null = tail
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]
-    if (node.parentNode !== parent || node.nextSibling !== tail) {
-      parent.insertBefore(node, tail)
+    if (node.parentNode !== parent || node.nextSibling !== cursor) {
+      parent.insertBefore(node, cursor)
     }
-    tail = node
+    cursor = node
   }
 
   return nodes
 }
 
-/** 将 VNode 实体化为真实 DOM 节点 */
-function real(v: VNode): Node {
-  if (v === null) return document.createComment('')
-  if (typeof v === 'string') return document.createTextNode(v)
-  return v
+function reconcile(range: RenderRange, tree: RenderTree): void {
+  const old = flattenRange(range)
+
+  if (old.length > 0) {
+    if (old[0].parentNode === null) {
+      if (isDev()) checkBoundary(old)
+      return
+    }
+    if (isDev()) checkBoundary(old)
+  }
+
+  stopSignals(range)
+
+  const tail = old.length > 0 ? old[old.length - 1].nextSibling : range.tail
+  const plan = buildPlan(range.parent, tail, tree, range)
+  const nextNodes = patch(old, plan.nodes, range.parent, tail)
+
+  range.tree = tree
+  range.children = plan.children
+  range.nodes = nextNodes
+  range.segments = plan.segments
+  bind(range)
+
+  updateTails(range)
+  startSignals(range)
+
+  let owner = range.owner
+  while (owner) {
+    updateTails(owner)
+    owner = owner.owner
+  }
+}
+
+function removeNodes(parent: ParentNode, nodes: Node[]): void {
+  for (const node of nodes) {
+    if (node.parentNode === parent) {
+      parent.removeChild(node)
+    }
+  }
 }
 
 /**
- * 将 renderable 解析为虚拟节点与待激活 signal 边界。
- * 纯函数，不在这里分配 DOM。
+ * 判断旧节点是否可复用为新节点。
  */
-function resolve(renderable: Renderable, hold = false): ResolveResult {
-  if (renderable == null || typeof renderable === 'boolean') {
-    return { nodes: hold ? [null] : [], pending: [] }
-  }
-
-  if (typeof renderable === 'string' || typeof renderable === 'number') {
-    return { nodes: [String(renderable)], pending: [] }
-  }
-
-  if (renderable instanceof Node) {
-    return { nodes: [renderable], pending: [] }
-  }
-
-  if (Array.isArray(renderable)) {
-    const nodes: VNode[] = []
-    const pending: PendingEntry[] = []
-
-    for (const item of renderable) {
-      const r = resolve(item)
-      const offset = nodes.length
-      nodes.push(...r.nodes)
-      for (const p of r.pending) {
-        pending.push({ ...p, start: p.start + offset })
-      }
+function reuse(old: Node, nextNode: Node): boolean {
+  if (nextNode.nodeType === Node.TEXT_NODE && old.nodeType === Node.TEXT_NODE) {
+    if (old.textContent !== nextNode.textContent) {
+      old.textContent = nextNode.textContent
     }
-
-    if (hold && nodes.length === 0) nodes.push(null)
-    return { nodes, pending }
+    return true
   }
 
-  if (isSignal(renderable)) {
-    // 使用 peek 读取当前值，避免在 resolve 期间建立依赖。
-    const r = resolve(peek(renderable), true)
-    return {
-      nodes: r.nodes,
-      pending: [
-        {
-          count: r.nodes.length,
-          pending: r.pending,
-          signal: renderable,
-          start: 0,
-        },
-      ],
+  if (
+    nextNode.nodeType === Node.COMMENT_NODE &&
+    old.nodeType === Node.COMMENT_NODE
+  ) {
+    if (old.textContent !== nextNode.textContent) {
+      old.textContent = nextNode.textContent
     }
-  }
-
-  console.warn('invalid renderable: ', renderable)
-  return { nodes: hold ? [null] : [], pending: [] }
-}
-
-/** 判断旧节点是否可复用为新虚拟节点。 */
-function reuse(old: Node, nu: VNode): boolean {
-  if (nu === null && old.nodeType === Node.COMMENT_NODE) return true
-
-  if (typeof nu === 'string' && old.nodeType === Node.TEXT_NODE) {
-    if (old.textContent !== nu) old.textContent = nu
     return true
   }
 
   return false
 }
+
+/**
+ * 将 renderable 扫描为内部 RenderTree。
+ */
+function scanTree(value: Renderable, hold: boolean): RenderTree {
+  if (value == null || typeof value === 'boolean') {
+    return hold ? { kind: 'node', node: document.createComment('') } : emptyTree
+  }
+
+  if (typeof value === 'number' || typeof value === 'string') {
+    return { kind: 'text', text: String(value) }
+  }
+
+  if (value instanceof Node) {
+    return { kind: 'node', node: value }
+  }
+
+  if (Array.isArray(value)) {
+    const items: RenderTree[] = []
+    for (const item of value) {
+      const tree = scanTree(item, false)
+      if (tree.kind === 'empty') continue
+      if (tree.kind === 'list') {
+        items.push(...tree.items)
+      } else {
+        items.push(tree)
+      }
+    }
+
+    if (items.length === 0) {
+      return hold ? { kind: 'node', node: document.createComment('') } : emptyTree
+    }
+
+    return { kind: 'list', items }
+  }
+
+  if (isSignal(value)) {
+    return { kind: 'signal', signal: value }
+  }
+
+  console.warn('invalid renderable: ', value)
+  return hold ? { kind: 'node', node: document.createComment('') } : emptyTree
+}
+
+function startSignals(range: RenderRange): void {
+  for (const segment of range.segments) {
+    if (segment.kind !== 'signal') continue
+
+    const child = segment.range
+    startSignals(child)
+
+    let initialized = true
+    const observer = createObserver(() => {
+      if (initialized) {
+        track(segment.signal)
+        initialized = false
+        return
+      }
+
+      const old = flattenRange(child)
+      if (old.length === 0 || old[0].parentNode === null) {
+        if (isDev()) checkBoundary(old)
+        return
+      }
+      if (isDev()) checkBoundary(old)
+
+      const tree = scanTree(segment.signal(), true)
+      reconcile(child, tree)
+    })
+
+    range.disposers.push(() => {
+      dispose(observer)
+    })
+  }
+}
+
+function stopSignals(range: RenderRange): void {
+  for (const child of range.children) {
+    stopSignals(child)
+  }
+  for (const disposer of range.disposers) {
+    disposer()
+  }
+  range.children = []
+  range.segments = []
+  range.disposers = []
+}
+
+function createRange(
+  parent: ParentNode,
+  tail: Node | null,
+  tree: RenderTree,
+): RenderRange {
+  const range: RenderRange = {
+    tree,
+    parent,
+    tail,
+    nodes: [],
+    segments: [],
+    children: [],
+    disposers: [],
+    owner: null,
+  }
+  reconcile(range, tree)
+  return range
+}
+
+function dropRange(range: RenderRange): void {
+  const nodes = flattenRange(range)
+  stopSignals(range)
+  removeNodes(range.parent, nodes)
+  range.tree = emptyTree
+  range.nodes = []
+}
+
+function flattenRange(range: RenderRange): Node[] {
+  if (range.segments.length === 0) return range.nodes
+
+  const nodes: Node[] = []
+  for (const segment of range.segments) {
+    if (segment.kind === 'nodes') {
+      nodes.push(...segment.nodes)
+    } else {
+      nodes.push(...flattenRange(segment.range))
+    }
+  }
+  return nodes
+}
+
+function firstNode(range: RenderRange): Node | null {
+  const nodes = flattenRange(range)
+  return nodes.length > 0 ? nodes[0] : null
+}
+
+function buildPlan(
+  parent: ParentNode,
+  tail: Node | null,
+  tree: RenderTree,
+  owner: RenderRange,
+): RenderPlan {
+  if (tree.kind === 'empty') {
+    return { nodes: [], segments: [], children: [] }
+  }
+
+  if (tree.kind === 'text') {
+    const node = document.createTextNode(tree.text)
+    return {
+      nodes: [node],
+      segments: [{ kind: 'nodes', nodes: [node] }],
+      children: [],
+    }
+  }
+
+  if (tree.kind === 'node') {
+    return {
+      nodes: [tree.node],
+      segments: [{ kind: 'nodes', nodes: [tree.node] }],
+      children: [],
+    }
+  }
+
+  if (tree.kind === 'signal') {
+    const childTree = scanTree(peek(tree.signal), true)
+    const child: RenderRange = {
+      tree: childTree,
+      parent,
+      tail,
+      nodes: [],
+      segments: [],
+      children: [],
+      disposers: [],
+      owner,
+    }
+
+    const childPlan = buildPlan(parent, tail, childTree, child)
+    child.nodes = childPlan.nodes
+    child.segments = childPlan.segments
+    child.children = childPlan.children
+
+    return {
+      nodes: child.nodes,
+      segments: [{ kind: 'signal', range: child, signal: tree.signal }],
+      children: [child],
+    }
+  }
+
+  return buildListPlan(parent, tail, tree.items, owner)
+}
+
+function buildListPlan(
+  parent: ParentNode,
+  tail: Node | null,
+  items: RenderTree[],
+  owner: RenderRange,
+): RenderPlan {
+  const list: RenderPlan[] = []
+  let cursor = tail
+
+  for (let i = items.length - 1; i >= 0; i--) {
+    const plan = buildPlan(parent, cursor, items[i], owner)
+    list.push(plan)
+    if (plan.nodes.length > 0) {
+      cursor = plan.nodes[0]
+    }
+  }
+
+  const nodes: Node[] = []
+  const segments: Segment[] = []
+  const children: RenderRange[] = []
+
+  for (let i = list.length - 1; i >= 0; i--) {
+    nodes.push(...list[i].nodes)
+    segments.push(...list[i].segments)
+    children.push(...list[i].children)
+  }
+
+  return { nodes, segments, children }
+}
+
+function bind(range: RenderRange): void {
+  if (range.segments.length === 0) return
+
+  let offset = 0
+  for (const segment of range.segments) {
+    if (segment.kind === 'nodes') {
+      const end = offset + segment.nodes.length
+      segment.nodes = range.nodes.slice(offset, end)
+      offset = end
+      continue
+    }
+
+    const length = flattenRange(segment.range).length
+    const end = offset + length
+    segment.range.nodes = range.nodes.slice(offset, end)
+    bind(segment.range)
+    offset = end
+  }
+}
+
+function updateTails(range: RenderRange): void {
+  let cursor = range.tail
+
+  for (let i = range.segments.length - 1; i >= 0; i--) {
+    const segment = range.segments[i]
+    if (segment.kind === 'nodes') {
+      if (segment.nodes.length > 0) {
+        cursor = segment.nodes[0]
+      }
+      continue
+    }
+
+    segment.range.tail = cursor
+    const node = firstNode(segment.range)
+    if (node) {
+      cursor = node
+    }
+  }
+}
+
+function checkBoundary(nodes: Node[]): void {
+  if (nodes.length === 0) return
+
+  const parent = nodes[0].parentNode
+  if (!parent) throw new Error(boundaryMessage)
+
+  let cursor = nodes[0]
+  for (let i = 1; i < nodes.length; i++) {
+    const node = nodes[i]
+    if (node.parentNode !== parent) throw new Error(boundaryMessage)
+    if (cursor.nextSibling !== node) throw new Error(boundaryMessage)
+    cursor = node
+  }
+}
+

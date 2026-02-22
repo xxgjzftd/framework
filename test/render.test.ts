@@ -33,6 +33,25 @@ function collect(parent: ParentNode): string[] {
   return result
 }
 
+function setDev(value: boolean | undefined): VoidFunction {
+  const g = globalThis as { __DEV__?: boolean }
+  const old = g.__DEV__
+
+  if (value === undefined) {
+    Reflect.deleteProperty(g, '__DEV__')
+  } else {
+    g.__DEV__ = value
+  }
+
+  return () => {
+    if (old === undefined) {
+      Reflect.deleteProperty(g, '__DEV__')
+    } else {
+      g.__DEV__ = old
+    }
+  }
+}
+
 describe('mount-core', () => {
   describe('静态值', () => {
     test('插入字符串', () => {
@@ -520,6 +539,117 @@ describe('mount-core', () => {
 
       expect(parent.childNodes[0]).toBe(span)
       expect(parent.childNodes[1].textContent).toBe('B')
+    })
+
+    test('child rerun before parent rerun should keep sync', () => {
+      const parent = document.createElement('div')
+      const show = createStore(true)
+      const item = createStore<Renderable>('A')
+      const view = createComputed<Renderable>(() =>
+        show() ? ['P', item] : ['Q'],
+      )
+
+      mount(parent, view)
+      expect(parent.textContent).toBe('PA')
+
+      item(['A', 'B'])
+      expect(parent.textContent).toBe('PAB')
+
+      expect(() => {
+        show(false)
+      }).not.toThrow()
+      expect(parent.textContent).toBe('Q')
+
+      show(true)
+      expect(parent.textContent).toBe('PAB')
+    })
+
+    test('nested updates should still unmount cleanly', () => {
+      const parent = document.createElement('div')
+      const show = createStore(true)
+      const left = createStore<Renderable>('L')
+      const right = createStore<Renderable>('R')
+      const view = createComputed<Renderable>(() =>
+        show() ? ['[', left, '-', right, ']'] : null,
+      )
+
+      const unmount = mount(parent, view)
+      expect(parent.textContent).toBe('[L-R]')
+
+      left(['L1', 'L2'])
+      right(null)
+      show(false)
+      show(true)
+      right('R2')
+      expect(parent.textContent).toBe('[L1L2-R2]')
+
+      unmount()
+      expect(parent.childNodes.length).toBe(0)
+    })
+
+    test('deep nested updates should still dispose cleanly', () => {
+      const parent = document.createElement('div')
+      const scope = createScope(true)
+      const a = createStore(true)
+      const b = createStore(true)
+      const c = createStore<Renderable>('C')
+      const mid = createComputed<Renderable>(() => (b() ? ['<', c, '>'] : null))
+      const top = createComputed<Renderable>(() => (a() ? ['A', mid] : ['Z']))
+
+      runWithScope(scope, () => {
+        mount(parent, top)
+      })
+      expect(parent.textContent).toBe('A<C>')
+
+      c(['C1', 'C2'])
+      b(false)
+      b(true)
+      a(false)
+      a(true)
+      expect(parent.textContent).toBe('A<C1C2>')
+
+      dispose(scope)
+      expect(parent.childNodes.length).toBe(0)
+    })
+
+    test('dev mode should throw when boundary is externally broken', () => {
+      const reset = setDev(true)
+      const parent = document.createElement('div')
+      const source = createStore('A')
+
+      try {
+        mount(parent, source)
+        const node = parent.firstChild
+        expect(node).not.toBeNull()
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        parent.removeChild(node!)
+
+        expect(() => {
+          source('B')
+        }).toThrow('render boundary corrupted by external DOM mutation')
+      } finally {
+        reset()
+      }
+    })
+
+    test('non dev mode should skip boundary check', () => {
+      const reset = setDev(undefined)
+      const parent = document.createElement('div')
+      const source = createStore('A')
+
+      try {
+        mount(parent, source)
+        const node = parent.firstChild
+        expect(node).not.toBeNull()
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        parent.removeChild(node!)
+
+        expect(() => {
+          source('B')
+        }).not.toThrow()
+      } finally {
+        reset()
+      }
     })
   })
 })
